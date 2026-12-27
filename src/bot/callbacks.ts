@@ -3,18 +3,17 @@ import * as db from "../db";
 import { Language, t } from "../i18n";
 import { RateLimiter } from "../rateLimit";
 import { escapeCode, escapeMarkdown, getTransactionLimits } from "../utils";
-import { BotRuntime, getUserLang } from "./context";
-import { languageKeyboard } from "./keyboards";
+import { BotRuntime, getUserLang, replyOrEdit } from "./context";
+import { languageKeyboard, showFaqMenu } from "./keyboards";
 import { renderReferralDashboard } from "./referrals";
 import type { TipsViews } from "./tipsViews";
 import type { Transactions } from "./transactions";
 
 import { createAdminCallbacks } from "./adminCallbacks";
 import { createCashierCallbacks } from "./cashierCallbacks";
-import type { FaqMenu } from "./faq";
 import { createTipsCallbacks } from "./tipsCallbacks";
 
-export function registerCallbacks(runtime: BotRuntime, views: TipsViews, transactions: Transactions, showFaqMenu: FaqMenu, rateLimiter: RateLimiter) {
+export function registerCallbacks(runtime: BotRuntime, views: TipsViews, transactions: Transactions, rateLimiter: RateLimiter) {
   const { bot, env, adminIds, mainMenu } = runtime;
 
   const tips = createTipsCallbacks(runtime, views, rateLimiter);
@@ -34,29 +33,13 @@ export function registerCallbacks(runtime: BotRuntime, views: TipsViews, transac
     // Cancel in-progress flow via inline button
     if (data === "cancel_flow") {
       await db.clearUserState(env.DB, user.id);
-      try {
-        await ctx.editMessageText(dict.cancelled, {
-          reply_markup: mainMenu(user.id, lang),
-        });
-      } catch {
-        await ctx.reply(dict.cancelled, {
-          reply_markup: mainMenu(user.id, lang),
-        });
-      }
+      await replyOrEdit(ctx, dict.cancelled, { reply_markup: mainMenu(user.id, lang) }, true);
       return;
     }
 
     // Language Selector Menu
     if (data === "choose_lang") {
-      try {
-        await ctx.editMessageText(dict.chooseLanguage, {
-          reply_markup: languageKeyboard(),
-        });
-      } catch {
-        await ctx.reply(dict.chooseLanguage, {
-          reply_markup: languageKeyboard(),
-        });
-      }
+      await replyOrEdit(ctx, dict.chooseLanguage, { reply_markup: languageKeyboard() }, true);
       return;
     }
 
@@ -70,15 +53,12 @@ export function registerCallbacks(runtime: BotRuntime, views: TipsViews, transac
         await db.setUserLanguage(env.DB, user.id, newLang);
         lang = newLang;
         dict = t(lang);
-        try {
-          await ctx.editMessageText(`${dict.languageChanged}\n\n${dict.mainMenuHeader}`, {
-            reply_markup: mainMenu(user.id, lang),
-          });
-        } catch {
-          await ctx.reply(`${dict.languageChanged}\n\n${dict.mainMenuHeader}`, {
-            reply_markup: mainMenu(user.id, lang),
-          });
-        }
+        await replyOrEdit(
+          ctx,
+          `${dict.languageChanged}\n\n${dict.mainMenuHeader}`,
+          { reply_markup: mainMenu(user.id, lang) },
+          true
+        );
       }
       return;
     }
@@ -103,19 +83,12 @@ export function registerCallbacks(runtime: BotRuntime, views: TipsViews, transac
       }
       kb.text(dict.btnBack, "back");
 
-      try {
-        await ctx.editMessageText(text, {
-          parse_mode: "Markdown",
-          reply_markup: kb,
-          link_preview_options: { is_disabled: true },
-        });
-      } catch {
-        await ctx.reply(text, {
-          parse_mode: "Markdown",
-          reply_markup: kb,
-          link_preview_options: { is_disabled: true },
-        });
-      }
+      await replyOrEdit(
+        ctx,
+        text,
+        { parse_mode: "Markdown", reply_markup: kb, link_preview_options: { is_disabled: true } },
+        true
+      );
       return;
     }
 
@@ -177,7 +150,7 @@ export function registerCallbacks(runtime: BotRuntime, views: TipsViews, transac
 
     // Automated FAQ Menu & Help Center
     if (data === "help" || data === "faq_menu") {
-      await showFaqMenu(ctx, lang, true);
+      await showFaqMenu(runtime, ctx, lang, true);
       return;
     }
 
@@ -190,19 +163,12 @@ export function registerCallbacks(runtime: BotRuntime, views: TipsViews, transac
         kb.url(dict.btnRegisterNow, link).row();
       }
       kb.text(dict.faqBtnMore, "faq_menu").text(dict.btnBack, "back");
-      try {
-        await ctx.editMessageText(text, {
-          parse_mode: "Markdown",
-          reply_markup: kb,
-          link_preview_options: { is_disabled: true },
-        });
-      } catch {
-        await ctx.reply(text, {
-          parse_mode: "Markdown",
-          reply_markup: kb,
-          link_preview_options: { is_disabled: true },
-        });
-      }
+      await replyOrEdit(
+        ctx,
+        text,
+        { parse_mode: "Markdown", reply_markup: kb, link_preview_options: { is_disabled: true } },
+        true
+      );
       return;
     }
 

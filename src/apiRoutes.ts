@@ -1,5 +1,5 @@
 import type { Env, ExecutionContext } from "./types";
-import { normalizePublicBaseUrl } from "./landingPage";
+import { normalizePublicBaseUrl } from "./pageShell";
 import { handleSeoCrawlerFiles } from "./seoContentPages";
 import { OG_IMAGE_PNG, OG_IMAGE_JPEG } from "./ogImage";
 import { BRAND_LOGO_SVG, BRAND_LOGO_PNG_192 } from "./brandLogo";
@@ -75,51 +75,6 @@ async function readBoundedText(request: Request, maxBytes: number): Promise<stri
   }
   return new TextDecoder().decode(bytes);
 }
-
-async function readBoundedBytes(request: Request, maxBytes: number): Promise<Uint8Array | null> {
-  if (!request.body) return new Uint8Array(0);
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
-
-function detectImageSignature(bytes: Uint8Array): "image/jpeg" | "image/png" | "image/webp" | null {
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return "image/jpeg";
-  }
-  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
-    return "image/png";
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
-    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
-  ) {
-    return "image/webp";
-  }
-  return null;
-}
 import { constantTimeEqual, validateEnv } from "./config";
 import { securityHeaders, landingPageSecurityHeaders, isAdminIpAllowed, SECURITY_LIMITS } from "./security";
 import {
@@ -130,8 +85,7 @@ import {
 } from "./adminSession";
 import { getStats, getOperationsDashboard, getDailyFinancialTrends, getSupportTickets, updateSupportTicket, createScheduledChannelPost, recordAnalyticsEvent, getAttributionFunnelStats, getChannelGrowthAnalytics, saveTrackedChannelInvite, consumeRateLimitBuckets, getRateLimitBucket, recordRateLimitFailure, clearRateLimitBucket } from "./db";
 import { cleanupOldR2Logs, getLastCleanupResult } from "./logCleanup";
-import { getObject, putObject, deleteObjects, isR2Configured } from "./storage";
-import { getR2StorageAnalytics, R2AnalyticsContinuationError } from "./r2";
+import { getObject, putObject, deleteObjects, isR2Configured, getR2StorageAnalytics, R2AnalyticsContinuationError, readBoundedBody, detectMediaSignature } from "./r2Storage";
 import { settlePendingTips, overrideTipSettlement, getTipsPerformanceStats } from "./tipsSettlement";
 import { getMonthlyCreditSummary, canMakeOddsRequest } from "./oddsCreditManager";
 import { refreshBestOddsOnDemand, getCachedBestOdds, getRecentValueAlerts } from "./bestOdds";
@@ -1083,7 +1037,7 @@ export async function handleApiRequest(
       return json({ ok: false, error: "Image must be 2 MiB or smaller" }, 413);
     }
 
-    const bytes = await readBoundedBytes(request, MAX_DESCRIPTION_PHOTO_BYTES);
+    const bytes = await readBoundedBody(request.body, MAX_DESCRIPTION_PHOTO_BYTES);
     if (bytes === null) {
       return json({ ok: false, error: "Image must be 2 MiB or smaller" }, 413);
     }
@@ -1091,7 +1045,8 @@ export async function handleApiRequest(
       return json({ ok: false, error: "Image body is empty" }, 400);
     }
 
-    const detectedMime = detectImageSignature(bytes);
+    const sig = detectMediaSignature(bytes);
+    const detectedMime = sig === "image/jpeg" || sig === "image/png" || sig === "image/webp" ? sig : null;
     if (!detectedMime) {
       return json({ ok: false, error: "Unsupported image format. Use JPEG, PNG, or WebP." }, 415);
     }

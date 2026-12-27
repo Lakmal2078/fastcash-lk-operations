@@ -1,15 +1,6 @@
 import type { Env } from "./types";
-import { trustedPublicBaseUrl } from "./landingPage";
+import { escapeHtml, trustedPublicBaseUrl } from "./pageShell";
 import { BRAND_LOGO_SVG_COMPACT, BRAND_LOGO_FAVICON_DATA_URI } from "./brandLogo";
-
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
 
 export function renderPrivacyPage(env: Env, request: Request, nonce?: string): string {
   const nonceAttr = nonce ? ` nonce="${escapeHtml(nonce)}"` : "";

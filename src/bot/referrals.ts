@@ -1,7 +1,7 @@
 import { InlineKeyboard } from "grammy";
 import * as db from "../db";
 import { escapeMarkdown } from "../utils";
-import { getUserLang, MyContext } from "./context";
+import { getUserLang, MyContext, replyOrEdit } from "./context";
 
 export async function renderReferralDashboard(ctx: MyContext, userId: number, editMessage = false) {
   let botUsername = "fastxbetcash_bot";
@@ -65,11 +65,5 @@ export async function renderReferralDashboard(ctx: MyContext, userId: number, ed
     .text("🔄 Refresh", "ref_refresh")
     .text("⬅️ Back to Menu", "back");
 
-  if (editMessage) {
-    try {
-      await ctx.editMessageText(text, { parse_mode: "Markdown", reply_markup: kb });
-      return;
-    } catch {}
-  }
-  await ctx.reply(text, { parse_mode: "Markdown", reply_markup: kb });
+  await replyOrEdit(ctx, text, { parse_mode: "Markdown", reply_markup: kb }, editMessage);
 }

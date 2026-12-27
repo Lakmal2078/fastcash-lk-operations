@@ -1,4 +1,4 @@
-import { deleteObjects, isR2Configured, listObjects } from "./storage";
+import { deleteObjects, isR2Configured, listObjects } from "./r2Storage";
 import type { Env } from "./types";
 
 export interface CleanupResult {

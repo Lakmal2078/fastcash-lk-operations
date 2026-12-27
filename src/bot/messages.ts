@@ -1,16 +1,14 @@
 import { InlineKeyboard } from "grammy";
 import * as db from "../db";
 import { t } from "../i18n";
-import { backupReceiptToR2, R2FileMetadata } from "../r2";
+import { backupReceiptToR2, R2FileMetadata } from "../r2Storage";
 import { escapeCode, escapeMarkdown, getTransactionLimits, validateTransactionAmount } from "../utils";
 import { BotRuntime, getUserLang } from "./context";
-import { cancelKeyboard, quickAmountKeyboard } from "./keyboards";
+import { cancelKeyboard, quickAmountKeyboard, showFaqMenu } from "./keyboards";
 import { getMethodDisplayName } from "./payments";
 import type { Transactions } from "./transactions";
 
-import type { FaqMenu } from "./faq";
-
-export function registerMessages(runtime: BotRuntime, transactions: Transactions, showFaqMenu: FaqMenu) {
+export function registerMessages(runtime: BotRuntime, transactions: Transactions) {
   const { bot, env, adminIds, mainMenu } = runtime;
 
   const { notifyR2ScreenshotUploadToAdminChannel, handleDepositExecution, handleWithdrawalExecution } = transactions;
@@ -65,7 +63,7 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
     }
     if (helpAliases.has(normalizedText)) {
       await db.clearUserState(env.DB, user.id);
-      await showFaqMenu(ctx, lang, false);
+      await showFaqMenu(runtime, ctx, lang, false);
       return;
     }
 
@@ -80,19 +78,8 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
 
     // Automated Response & FAQ intent matching for non-form messages
     if (!state) {
-      // If user sends a photo when no state is active, treat it as a deposit receipt confirmation
-      // only when cashier is explicitly enabled.
+      // If user sends a photo when no state is active, treat it as a deposit receipt confirmation!
       if (ctx.message?.photo && ctx.message.photo.length > 0) {
-        const cashierEnabled = (ctx.env?.CASHIER_ENABLED ?? env.CASHIER_ENABLED)?.trim().toLowerCase() === "true";
-        if (!cashierEnabled) {
-          const disabledMsg = lang === "en"
-            ? "Cashier functions are temporarily unavailable."
-            : lang === "ta"
-              ? "பணம் செலுத்தும் சேவை தற்காலிகமாக கிடைக்கவில்லை."
-              : "මුදල් තැන්පතු සහ ලබාගැනීම තාවකාලිකව අක්‍රියයි.";
-          await ctx.reply(disabledMsg);
-          return;
-        }
         const fileId = ctx.message.photo[ctx.message.photo.length - 1].file_id;
 
         // Upload screenshot to R2 and send notification to ADMIN_CHANNEL_ID
@@ -277,7 +264,7 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
       }
 
       // 7. General inquiry or greeting -> show Automated FAQ & Support Menu
-      await showFaqMenu(ctx, lang, false);
+      await showFaqMenu(runtime, ctx, lang, false);
       return;
     }
 

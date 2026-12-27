@@ -4,7 +4,7 @@ import type { Language } from "./i18n";
 import { escapeMarkdown, escapeCode } from "./utils";
 import * as db from "./db";
 import * as fraud from "./fraud";
-import { backupReceiptToR2, type R2FileMetadata } from "./r2";
+import { backupReceiptToR2, type R2FileMetadata } from "./r2Storage";
 import { logTransactionAudit } from "./logger";
 
 /**

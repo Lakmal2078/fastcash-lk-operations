@@ -138,8 +138,7 @@ export function registerOnboarding(runtime: BotRuntime) {
 
     await db.clearUserState(env.DB, user.id);
 
-    const cashierEnabled = (ctx.env?.CASHIER_ENABLED ?? env.CASHIER_ENABLED)?.trim().toLowerCase() === "true";
-    if (depositPrefillAmount !== null && cashierEnabled) {
+    if (depositPrefillAmount !== null) {
       const amountLine = lang === "en"
         ? `💰 Selected amount: *LKR ${depositPrefillAmount.toLocaleString()}*\n\n`
         : lang === "ta"

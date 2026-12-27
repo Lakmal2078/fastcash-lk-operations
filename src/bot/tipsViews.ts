@@ -5,7 +5,7 @@ import { getLiveScoresOnDemand, type LiveScoreRecord } from "../liveScores";
 import { isUsableTrackingHost, normalizeChannelUrl } from "../tips";
 import { getDetailedPerformanceReport } from "../tipsPerformance";
 import { escapeCode, escapeMarkdown } from "../utils";
-import { BotRuntime, MyContext } from "./context";
+import { BotRuntime, MyContext, replyOrEdit } from "./context";
 
 export type TipsViews = ReturnType<typeof createTipsViews>;
 
@@ -56,21 +56,7 @@ export function createTipsViews(runtime: BotRuntime) {
       if (xbetUrl) kb.url("🎲 1xBet හි ලියාපදිංචි වන්න", xbetUrl).row();
       kb.text(dict.btnBack, "back");
 
-      if (isEdit) {
-        try {
-          await ctx.editMessageText(text, {
-            parse_mode: "Markdown",
-            reply_markup: kb,
-            link_preview_options: { is_disabled: true },
-          });
-          return;
-        } catch {}
-      }
-      await ctx.reply(text, {
-        parse_mode: "Markdown",
-        reply_markup: kb,
-        link_preview_options: { is_disabled: true },
-      });
+      await replyOrEdit(ctx, text, { parse_mode: "Markdown", reply_markup: kb, link_preview_options: { is_disabled: true } }, isEdit);
       return;
     }
 
@@ -214,21 +200,7 @@ export function createTipsViews(runtime: BotRuntime) {
       .text("🎯 Free Tips", "view_free_tips")
       .text(dict.btnBack, "back");
 
-    if (isEdit) {
-      try {
-        await ctx.editMessageText(text, {
-          parse_mode: "Markdown",
-          reply_markup: kb,
-          link_preview_options: { is_disabled: true },
-        });
-        return;
-      } catch {}
-    }
-    await ctx.reply(text, {
-      parse_mode: "Markdown",
-      reply_markup: kb,
-      link_preview_options: { is_disabled: true },
-    });
+    await replyOrEdit(ctx, text, { parse_mode: "Markdown", reply_markup: kb, link_preview_options: { is_disabled: true } }, isEdit);
   }
 
   function oddsMovementArrow(current: number | null, prev: number | null): string {
@@ -320,21 +292,7 @@ export function createTipsViews(runtime: BotRuntime) {
       .text("📈 Win Rate & ROI", "view_tips_performance")
       .text(dict.btnBack, "back");
 
-    if (isEdit) {
-      try {
-        await ctx.editMessageText(text, {
-          parse_mode: "Markdown",
-          reply_markup: kb,
-          link_preview_options: { is_disabled: true },
-        });
-        return;
-      } catch {}
-    }
-    await ctx.reply(text, {
-      parse_mode: "Markdown",
-      reply_markup: kb,
-      link_preview_options: { is_disabled: true },
-    });
+    await replyOrEdit(ctx, text, { parse_mode: "Markdown", reply_markup: kb, link_preview_options: { is_disabled: true } }, isEdit);
   }
 
   // Helper: Show Win Rate & ROI Performance View (D1-only, 0 API credits)
@@ -389,21 +347,7 @@ export function createTipsViews(runtime: BotRuntime) {
       .text("📡 Live Scores", "view_live_scores")
       .text(dict.btnBack, "back");
 
-    if (isEdit) {
-      try {
-        await ctx.editMessageText(text, {
-          parse_mode: "Markdown",
-          reply_markup: kb,
-          link_preview_options: { is_disabled: true },
-        });
-        return;
-      } catch {}
-    }
-    await ctx.reply(text, {
-      parse_mode: "Markdown",
-      reply_markup: kb,
-      link_preview_options: { is_disabled: true },
-    });
+    await replyOrEdit(ctx, text, { parse_mode: "Markdown", reply_markup: kb, link_preview_options: { is_disabled: true } }, isEdit);
   }
 
   return { showFreeTipsView, showLiveScoresView, showBestOddsView, showTipsPerformanceView };

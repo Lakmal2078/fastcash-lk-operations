@@ -4,7 +4,7 @@ import * as db from "../db";
 import * as fraud from "../fraud";
 import { Language, t } from "../i18n";
 import { logBotError } from "../logger";
-import { R2FileMetadata } from "../r2";
+import { R2FileMetadata } from "../r2Storage";
 import { escapeCode, escapeMarkdown, formatBytes } from "../utils";
 import { BotRuntime, MyContext } from "./context";
 import { getMethodDisplayName } from "./payments";

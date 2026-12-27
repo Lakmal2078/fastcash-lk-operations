@@ -1,5 +1,5 @@
 import type { Env } from "./types";
-import { landingPath, trustedPublicBaseUrl } from "./landingPage";
+import { landingPath, trustedPublicBaseUrl } from "./pageShell";
 import { getTransactionLimits } from "./utils";
 import { getContactConfig } from "./config";
 import { contactLinkStyles, renderContactLinks } from "./contactLinks";

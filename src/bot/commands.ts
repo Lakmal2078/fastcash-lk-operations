@@ -1,16 +1,14 @@
 import { InlineKeyboard } from "grammy";
 import * as db from "../db";
 import { t } from "../i18n";
-import { backupReceiptToR2 } from "../r2";
+import { backupReceiptToR2 } from "../r2Storage";
 import { escapeCode } from "../utils";
 import { BotRuntime, getUserLang } from "./context";
-import { appendContactButtons, cancelKeyboard, confirmDepositKeyboard, paymentMethodKeyboard } from "./keyboards";
+import { appendContactButtons, cancelKeyboard, confirmDepositKeyboard, paymentMethodKeyboard, showFaqMenu } from "./keyboards";
 import type { TipsViews } from "./tipsViews";
 import type { Transactions } from "./transactions";
 
-import type { FaqMenu } from "./faq";
-
-export function registerCommands(runtime: BotRuntime, views: TipsViews, transactions: Transactions, showFaqMenu: FaqMenu) {
+export function registerCommands(runtime: BotRuntime, views: TipsViews, transactions: Transactions) {
   const { bot, env, config, mainMenu } = runtime;
 
   const { showFreeTipsView, showLiveScoresView, showBestOddsView, showTipsPerformanceView } = views;
@@ -59,7 +57,7 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
     if (!user) return;
     await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
-    await showFaqMenu(ctx, lang, false);
+    await showFaqMenu(runtime, ctx, lang, false);
   });
 
   // ========== /deposit command ==========

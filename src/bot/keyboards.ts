@@ -1,8 +1,9 @@
-import { InlineKeyboard } from "grammy";
+import { InlineKeyboard, type Context } from "grammy";
 import { getContactConfig } from "../config";
 import { Language, PAYMENT_METHOD_NAMES, t } from "../i18n";
 import { normalizeChannelUrl } from "../tips";
 import type { Env } from "../types";
+import { replyOrEdit, type BotRuntime } from "./context";
 
 export function cancelKeyboard(lang: Language = "si") {
   const dict = t(lang);
@@ -127,6 +128,17 @@ export function faqMenuKeyboard(lang: Language, env: Env, config: ContactConfig)
   }
   kb.row().text(dict.btnBack, "back");
   return kb;
+}
+
+export async function showFaqMenu(runtime: BotRuntime, ctx: Context, lang: Language, isEdit = false): Promise<void> {
+  const dict = t(lang);
+  const kb = faqMenuKeyboard(lang, runtime.env, runtime.config);
+  await replyOrEdit(
+    ctx,
+    dict.faqMenuHeader,
+    { parse_mode: "Markdown", reply_markup: kb, link_preview_options: { is_disabled: true } },
+    isEdit
+  );
 }
 
 export function createMainMenu(env: Env, adminIds: Set<number>, config: ContactConfig) {

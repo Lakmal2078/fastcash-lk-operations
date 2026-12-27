@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { backupReceiptToR2, getR2StorageAnalytics } from "../src/r2";
+import { backupReceiptToR2, getR2StorageAnalytics } from "../src/r2Storage";
 import type { Env } from "../src/types";
 
 function createEnv(list: (options: { prefix?: string; cursor?: string }) => Promise<any>): Env {

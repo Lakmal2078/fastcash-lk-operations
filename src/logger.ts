@@ -1,4 +1,4 @@
-import { isR2Configured, putObject } from "./storage";
+import { isR2Configured, putObject } from "./r2Storage";
 import type { Env } from "./types";
 
 /** Keys that must never appear in logs in cleartext. */

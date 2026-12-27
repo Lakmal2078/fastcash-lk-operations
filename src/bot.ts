@@ -7,7 +7,6 @@ import { registerMiddleware } from "./bot/middleware";
 import { registerOnboarding } from "./bot/onboarding";
 import { createTipsViews } from "./bot/tipsViews";
 import { createTransactions } from "./bot/transactions";
-import { createFaqMenu } from "./bot/faq";
 import { registerCommands } from "./bot/commands";
 import { registerAdminCommands } from "./bot/adminCommands";
 import { registerCallbacks } from "./bot/callbacks";
@@ -34,15 +33,14 @@ export function createBot(env: Env) {
   const runtime = { bot, env, adminIds, config, mainMenu };
   const views = createTipsViews(runtime);
   const transactions = createTransactions(runtime);
-  const showFaqMenu = createFaqMenu(runtime);
 
   // Register guards before commands and keep the generic message handler last.
   const rateLimiter = registerMiddleware(runtime);
   registerOnboarding(runtime);
-  registerCommands(runtime, views, transactions, showFaqMenu);
+  registerCommands(runtime, views, transactions);
   registerAdminCommands(runtime);
-  registerCallbacks(runtime, views, transactions, showFaqMenu, rateLimiter);
-  registerMessages(runtime, transactions, showFaqMenu);
+  registerCallbacks(runtime, views, transactions, rateLimiter);
+  registerMessages(runtime, transactions);
   registerErrorHandler(runtime);
   return bot;
 }

@@ -6,10 +6,11 @@ import { runScheduledTip, runOddsApiHealthCheck, runControlledOddsRefresh, TIPS_
 import { settlePendingTips } from "./tipsSettlement";
 import { upsertLiveScoreEvents, updateLiveScoresForActiveTips } from "./liveScores";
 import { maybePostDailyPerformanceRecap } from "./tipsPerformance";
-import { getPublicTips, publicTipsClientScript } from "./publicTips";
+import { getPublicTips } from "./publicTips";
 import { assertValidEnv, constantTimeEqual, validateEnv } from "./config";
 import { landingPageSecurityHeaders, securityHeaders, webhookRequestAllowed } from "./security";
-import { renderLandingPage, resolveLandingPath, trustedPublicBaseUrl } from "./landingPage";
+import { renderLandingPage } from "./landingPage";
+import { resolveLandingPath, trustedPublicBaseUrl } from "./pageShell";
 import { handleApiRequest, json } from "./apiRoutes";
 import { getPublicStatus } from "./publicStatus";
 import { handleSeoCrawlerFiles, renderSeoContentPage, resolveSeoGuidePath } from "./seoContentPages";
@@ -64,16 +65,11 @@ const tamilCommands = [
   { command: "help", description: "உதவி மற்றும் Support திறக்கவும்" }, { command: "cancel", description: "தற்போதைய செயல்முறையை ரத்து செய்யவும்" },
 ];
 
-const CASHIER_COMMAND_NAMES = new Set(["deposit", "confirm_deposit", "withdraw"]);
-
-async function registerBotCommands(bot: ReturnType<typeof createBot>, env: Env): Promise<void> {
-  const cashierEnabled = env.CASHIER_ENABLED?.trim().toLowerCase() === "true";
-  const filterCmds = (cmds: typeof publicCommands) =>
-    cashierEnabled ? cmds : cmds.filter((c) => !CASHIER_COMMAND_NAMES.has(c.command));
+async function registerBotCommands(bot: ReturnType<typeof createBot>): Promise<void> {
   await Promise.all([
-    bot.api.setMyCommands(filterCmds(publicCommands)),
-    bot.api.setMyCommands(filterCmds(sinhalaCommands), { language_code: "si" }),
-    bot.api.setMyCommands(filterCmds(tamilCommands), { language_code: "ta" }),
+    bot.api.setMyCommands(publicCommands),
+    bot.api.setMyCommands(sinhalaCommands, { language_code: "si" }),
+    bot.api.setMyCommands(tamilCommands, { language_code: "ta" }),
   ]);
 }
 
@@ -248,10 +244,7 @@ export default {
           return finish(new Response("Service configuration error", { status: 503, headers: securityHeaders() }));
         }
         const nonce = crypto.randomUUID().replace(/-/g, "");
-        const html = renderLandingPage(env, request, nonce).replace(
-          "</body>",
-          publicTipsClientScript(nonce) + "</body>"
-        );
+        const html = renderLandingPage(env, request, nonce);
         return finish(new Response(method === "HEAD" ? null : html, {
           headers: { "Content-Type": "text/html; charset=utf-8", ...landingPageSecurityHeaders(nonce, { isHttps: new URL(request.url).protocol === "https:", landing: true }) },
         }));
@@ -284,7 +277,7 @@ export default {
       const handleWebhook = webhookCallback(bot, "cloudflare-mod", { timeoutMilliseconds: 25000 }) as (request: Request) => Promise<Response>;
       if (registeredCommandsToken !== env.BOT_TOKEN) {
         registeredCommandsToken = env.BOT_TOKEN;
-        const commandRegistration = registerBotCommands(bot, env).catch((err) => {
+        const commandRegistration = registerBotCommands(bot).catch((err) => {
           registeredCommandsToken = null;
           logEvent({
             event: "error",

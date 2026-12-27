@@ -235,7 +235,7 @@ describe("Team & Player Icon Resolution", () => {
 
     expect(html).not.toContain('onerror="');
     expect(html).toContain('referrerpolicy="no-referrer"');
-    expect(html).toContain("sportSvgGlyph");
+    expect(html).toContain("sportGlyph");
     expect(html).toContain("table_tennis");
     expect(html).toContain("t.homeLogoUrl");
   });

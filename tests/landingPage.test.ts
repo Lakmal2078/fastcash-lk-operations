@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { runInNewContext } from "node:vm";
-import { makeLangUrl, renderLandingPage } from "../src/landingPage";
+import { renderLandingPage } from "../src/landingPage";
+import { makeLangUrl } from "../src/pageShell";
 import { handleApiRequest } from "../src/apiRoutes";
 import type { Env, D1Database } from "../src/types";
 import { createMockD1 } from "./helpers/mockD1";
@@ -89,8 +90,8 @@ describe("Landing Page Render & SEO", () => {
     expect(ta).toContain("அடிக்கடி கேட்கப்படும் கேள்விகள்");
     expect(ta).toContain("தனியுரிமைக் கொள்கை");
     expect(ta).toContain("வங்கி பரிமாற்றம்");
-    expect(ta).toContain('var pageLang = "ta";');
-    expect(si).toContain('var pageLang = "si";');
+    expect(ta).toContain('<html lang="ta"');
+    expect(si).toContain('<html lang="si"');
     expect(ta).not.toContain("Frequently Asked Questions");
   });
 

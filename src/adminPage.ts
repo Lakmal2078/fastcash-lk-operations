@@ -1,5 +1,5 @@
 import type { Env, SystemStats, DailyTrendItem, AttributionFunnelStats } from "./types";
-import type { R2StorageAnalytics } from "./r2";
+import type { R2StorageAnalytics } from "./r2Storage";
 import type { MonthlyCreditSummary } from "./oddsCreditManager";
 import type { ValueAlertRecord } from "./bestOdds";
 import type { DetailedPerformanceReport } from "./tipsPerformance";

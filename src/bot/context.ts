@@ -32,3 +32,19 @@ export async function getUserLang(database: import("../types").D1Database, userI
   const user = await db.getUser(database, userId);
   return (user?.language as Language) || "si";
 }
+
+/** Edit the current message when possible, falling back to sending a new reply. */
+export async function replyOrEdit(
+  ctx: Context,
+  text: string,
+  options?: Parameters<Context["reply"]>[1],
+  isEdit = false
+): Promise<void> {
+  if (isEdit) {
+    try {
+      await ctx.editMessageText(text, options as Parameters<Context["editMessageText"]>[1]);
+      return;
+    } catch {}
+  }
+  await ctx.reply(text, options);
+}
