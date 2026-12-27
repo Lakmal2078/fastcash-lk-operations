@@ -35,6 +35,14 @@ describe("Team & Player Icon Resolution", () => {
     const sriLanka = lookupStaticEntityIcon("Sri Lanka", "cricket");
     expect(sriLanka?.imageUrl).toBe("https://flagcdn.com/w80/lk.png");
     expect(sriLanka?.countryCode).toBe("lk");
+
+    const warriors = lookupStaticEntityIcon("Golden State Warriors", "basketball");
+    expect(warriors?.imageUrl).toBe("https://a.espncdn.com/i/teamlogos/nba/500/gs.png");
+    expect(warriors?.source).toBe("static");
+
+    const canadiens = lookupStaticEntityIcon("Montréal Canadiens", "other");
+    expect(canadiens?.imageUrl).toBe("https://a.espncdn.com/i/teamlogos/nhl/500/mtl.png");
+    expect(canadiens?.source).toBe("static");
   });
 
   it("resolves Tennis player portraits and country-flag fallbacks from TheSportsDB v1", async () => {
@@ -131,10 +139,10 @@ describe("Team & Player Icon Resolution", () => {
         JSON.stringify({
           teams: [
             {
-              strTeam: "Los Angeles Lakers",
+              strTeam: "Olympiacos BC",
               strSport: "Basketball",
-              strCountry: "United States",
-              strBadge: "https://www.thesportsdb.com/images/media/team/badge/lakers.png",
+              strCountry: "Greece",
+              strBadge: "https://www.thesportsdb.com/images/media/team/badge/olympiacos.png",
             },
           ],
         }),
@@ -143,18 +151,18 @@ describe("Team & Player Icon Resolution", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const first = await resolveTipIconsBatch(db, [{ name: "Los Angeles Lakers", sport: "basketball" }]);
-    expect(first.get("basketball:los angeles lakers")?.imageUrl).toBe(
-      "https://www.thesportsdb.com/images/media/team/badge/lakers.png"
+    const first = await resolveTipIconsBatch(db, [{ name: "Olympiacos BC", sport: "basketball" }]);
+    expect(first.get("basketball:olympiacos bc")?.imageUrl).toBe(
+      "https://www.thesportsdb.com/images/media/team/badge/olympiacos.png"
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(cacheStore.has("basketball:los angeles lakers")).toBe(true);
+    expect(cacheStore.has("basketball:olympiacos bc")).toBe(true);
 
     // Clear L1 memory cache so next lookup must hit D1 cache instead of fetching remotely again
     clearIconMemoryCache();
-    const second = await resolveTipIconsBatch(db, [{ name: "Los Angeles Lakers", sport: "basketball" }]);
-    expect(second.get("basketball:los angeles lakers")?.imageUrl).toBe(
-      "https://www.thesportsdb.com/images/media/team/badge/lakers.png"
+    const second = await resolveTipIconsBatch(db, [{ name: "Olympiacos BC", sport: "basketball" }]);
+    expect(second.get("basketball:olympiacos bc")?.imageUrl).toBe(
+      "https://www.thesportsdb.com/images/media/team/badge/olympiacos.png"
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

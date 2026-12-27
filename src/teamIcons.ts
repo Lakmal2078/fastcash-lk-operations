@@ -204,6 +204,78 @@ const CRICKET_COUNTRY_CODES: Record<string, string> = {
   "lsg": "in",
 };
 
+const NBA_TEAM_ABBR: Record<string, string> = {
+  "atlanta hawks": "atl",
+  "boston celtics": "bos",
+  "brooklyn nets": "bkn",
+  "charlotte hornets": "cha",
+  "chicago bulls": "chi",
+  "cleveland cavaliers": "cle",
+  "dallas mavericks": "dal",
+  "denver nuggets": "den",
+  "detroit pistons": "det",
+  "golden state warriors": "gs",
+  "houston rockets": "hou",
+  "indiana pacers": "ind",
+  "la clippers": "lac",
+  "los angeles clippers": "lac",
+  "la lakers": "lal",
+  "los angeles lakers": "lal",
+  "memphis grizzlies": "mem",
+  "miami heat": "mia",
+  "milwaukee bucks": "mil",
+  "minnesota timberwolves": "min",
+  "new orleans pelicans": "no",
+  "new york knicks": "ny",
+  "oklahoma city thunder": "okc",
+  "orlando magic": "orl",
+  "philadelphia 76ers": "phi",
+  "phoenix suns": "phx",
+  "portland trail blazers": "por",
+  "sacramento kings": "sac",
+  "san antonio spurs": "sa",
+  "toronto raptors": "tor",
+  "utah jazz": "utah",
+  "washington wizards": "wsh",
+};
+
+const NHL_TEAM_ABBR: Record<string, string> = {
+  "anaheim ducks": "ana",
+  "arizona coyotes": "ari",
+  "boston bruins": "bos",
+  "buffalo sabres": "buf",
+  "calgary flames": "cgy",
+  "carolina hurricanes": "car",
+  "chicago blackhawks": "chi",
+  "colorado avalanche": "col",
+  "columbus blue jackets": "cbj",
+  "dallas stars": "dal",
+  "detroit red wings": "det",
+  "edmonton oilers": "edm",
+  "florida panthers": "fla",
+  "los angeles kings": "la",
+  "minnesota wild": "min",
+  "montreal canadiens": "mtl",
+  "nashville predators": "nsh",
+  "new jersey devils": "nj",
+  "new york islanders": "nyi",
+  "new york rangers": "nyr",
+  "ottawa senators": "ott",
+  "philadelphia flyers": "phi",
+  "pittsburgh penguins": "pit",
+  "san jose sharks": "sj",
+  "seattle kraken": "sea",
+  "st louis blues": "stl",
+  "tampa bay lightning": "tb",
+  "toronto maple leafs": "tor",
+  "utah hockey club": "utah",
+  "utah mammoth": "utah",
+  "vancouver canucks": "van",
+  "vegas golden knights": "vgk",
+  "washington capitals": "wsh",
+  "winnipeg jets": "wpg",
+};
+
 const NATIONALITY_TO_ISO: Record<string, string> = {
   "argentina": "ar",
   "australia": "au",
@@ -315,6 +387,28 @@ export function lookupStaticEntityIcon(name: string, sport: TipSportCategory): R
       return {
         imageUrl: `https://flagcdn.com/w80/${cc}.png`,
         countryCode: cc,
+        source: "static",
+      };
+    }
+  }
+
+  if (sport === "basketball" || sport === "other") {
+    const nbaAbbr = NBA_TEAM_ABBR[key];
+    if (nbaAbbr) {
+      return {
+        imageUrl: `https://a.espncdn.com/i/teamlogos/nba/500/${nbaAbbr}.png`,
+        countryCode: null,
+        source: "static",
+      };
+    }
+  }
+
+  if (sport === "other") {
+    const nhlAbbr = NHL_TEAM_ABBR[key];
+    if (nhlAbbr) {
+      return {
+        imageUrl: `https://a.espncdn.com/i/teamlogos/nhl/500/${nhlAbbr}.png`,
+        countryCode: null,
         source: "static",
       };
     }
