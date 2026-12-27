@@ -309,8 +309,30 @@ export function publicTipsClientScript(nonce?: string): string {
     return '<span class="tipStatus pending">PENDING</span>';
   };
   var latestData = null;
-  var activeMode = root.getAttribute("data-mode") || "tips";
+  var initialParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+  var urlMode = initialParams ? initialParams.get("view") : null;
+  var urlSport = initialParams ? initialParams.get("sport") : null;
+  var activeMode = (urlMode === "tips" || urlMode === "odds" || urlMode === "scores" || urlMode === "roi")
+    ? urlMode
+    : (root.getAttribute("data-mode") || "tips");
   var modeButtons = root.querySelectorAll(".tipModeTab");
+  var syncUrlState = function(mode, sport){
+    try {
+      var url = new URL(window.location.href);
+      if (mode && mode !== "tips") url.searchParams.set("view", mode);
+      else url.searchParams.delete("view");
+      if (sport && sport !== "all") url.searchParams.set("sport", sport);
+      else url.searchParams.delete("sport");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    } catch {}
+  };
+  if (urlMode) {
+    modeButtons.forEach(function(b){
+      var on = b.getAttribute("data-mode") === activeMode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+  }
 
   var deltaTag = function(cur, prev){
     if (cur == null || prev == null || Math.abs(cur - prev) < 0.01) return "";
@@ -456,7 +478,7 @@ export function publicTipsClientScript(nonce?: string): string {
 
     var sportOrder = ["football", "cricket", "tennis", "basketball", "table_tennis", "esports", "mma", "other"];
     if (tabsHost && tips.length) {
-      var prevActive = tabsHost.querySelector(".tipTab.active")?.getAttribute("data-sport") || "all";
+      var prevActive = tabsHost.querySelector(".tipTab.active")?.getAttribute("data-sport") || urlSport || "all";
       var present = [];
       sportOrder.forEach(function(s){
         if (tips.some(function(t){ return t.sport === s; })) present.push(s);
@@ -515,6 +537,7 @@ export function publicTipsClientScript(nonce?: string): string {
         });
         b.classList.add("active");
         var sport = b.getAttribute("data-sport");
+        syncUrlState(activeMode, sport);
         if (tipGrid) tipGrid.querySelectorAll(".tipCard").forEach(function(x){
           x.style.display = (sport === "all" || x.getAttribute("data-sport") === sport) ? "flex" : "none";
         });
@@ -539,6 +562,8 @@ export function publicTipsClientScript(nonce?: string): string {
         b.classList.toggle("active", on);
         b.setAttribute("aria-selected", on ? "true" : "false");
       });
+      var curSport = document.querySelector("#tips-preview .tipTab.active")?.getAttribute("data-sport") || "all";
+      syncUrlState(activeMode, curSport);
       if (latestData) renderMode(latestData);
     });
   });

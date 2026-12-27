@@ -47,6 +47,18 @@ describe("landing page accessibility markup", () => {
     expect(htmlSi).toContain('id="promoCopyBtn" aria-label="කේතය පිටපත් කරන්න — VGSL"');
   });
 
+  it("complies with touch, modal overscroll, typography, and i18n guidelines", () => {
+    const html = renderHtml();
+    expect(html).toContain("touch-action: manipulation;");
+    expect(html).toContain("overscroll-behavior: contain;");
+    expect(html).toContain("text-wrap: balance;");
+    expect(html).toContain('translate="no"');
+    expect(html).toContain('autocomplete="off"');
+    expect(html).not.toContain("Checking...");
+    expect(html).not.toContain("Pinging...");
+    expect(html).toContain("syncUrlState");
+  });
+
   it("bot status widget is a native button, not a focusable status div", () => {
     const html = renderHtml();
     expect(html).toMatch(/<button type="button" class="botStatusWidget" id="botStatusWidget"/);
