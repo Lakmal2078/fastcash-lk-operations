@@ -85,11 +85,12 @@ Fast X Cash is a production Telegram bot running on **Cloudflare Workers + TypeS
 │   ├── apiRoutes.ts         # HTTP API routing, BotFather photo upload/reset, and admin endpoints
 │   ├── adminPage.ts         # Responsive Admin Dashboard HTML and client controls
 │   ├── adminChart.ts        # SVG financial trends chart renderer
+│   ├── pageShell.ts         # Shared HTML escaping, canonical URLs, and locale routing
 │   ├── landingPage.ts       # Public landing page HTML
 │   ├── seoContentPages.ts   # Localized SEO guide pages
 │   ├── privacyPage.ts       # Privacy policy HTML
 │   ├── db.ts                # D1 data access
-│   ├── storage.ts           # R2 / S3 object storage access
+│   ├── r2Storage.ts         # R2 / S3 object storage, receipt backup, and analytics
 │   └── ...                  # Other Worker modules
 ├── tests/                   # Vitest test suite
 ├── deploy.sh                # Deployment script used by CI

@@ -6,7 +6,7 @@ Status for `Tele-bot-cloudflared-main` (Worker + D1 + R2 Telegram bot).
 |---|------|--------|-------|
 | 1 | Strict `.gitignore` for DB + env secrets | Done | `.gitignore` (`*.db*`, `.env*`, `.dev.vars`, keys) |
 | 2 | Sanitize dynamic input in Telegram Markdown | Done (helpers) | `escapeMarkdown` / `escapeCode` / `escapeMarkdownV2` in `src/utils.ts`; use on every user/external string in Markdown replies |
-| 3 | R2 receipts never publicly readable | Done | `src/r2.ts` stores proxy URLs only (`/api/admin/receipts?key=`); serve via `requireAdmin` |
+| 3 | R2 receipts never publicly readable | Done | `src/r2Storage.ts` stores proxy URLs only (`/api/admin/receipts?key=`); serve via `requireAdmin` |
 | 4 | D1 parameterized queries only | Done | `src/db.ts` uses `prepare(...).bind(...)`; no user input in SQL string concat |
 | 5 | Worker / bot rate limiting | Done | `src/rateLimit.ts` (bot); admin brute-force gate in `src/security.ts` + `requireAdmin` |
 | 6 | Webhook secret constant-time compare | Done | `constantTimeEqual` in `src/config.ts`; used in `src/worker.ts` for `X-Telegram-Bot-Api-Secret-Token` |

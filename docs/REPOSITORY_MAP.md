@@ -14,7 +14,7 @@ Cloudflare Worker (`src/worker.ts`)
   ├─ admin dashboard routes (`src/apiRoutes.ts`, `src/adminPage.ts`)
   ├─ scheduled jobs (`tips.ts`, `tipsSettlement.ts`, `logCleanup.ts`)
   ├─ D1 DB access (`src/db.ts`)
-  ├─ R2 upload/access (`src/storage.ts`, `src/r2.ts`)
+  ├─ R2 upload/access (`src/r2Storage.ts`)
   └─ config, security, session, telemetry (`src/config.ts`, `src/security.ts`, `src/adminSession.ts`, `src/observability.ts`)
   ↓
 D1 database (`wrangler.toml` binding `DB`)
@@ -24,6 +24,7 @@ The Odds API / Telegram / external services
 ## 3. Important components
 
 ### Frontend / public web
+- `src/pageShell.ts` - shared HTML escaping, canonical URLs, and locale routing.
 - `src/landingPage.ts` — public landing page HTML and SEO metadata.
 - `src/privacyPage.ts` — privacy policy page.
 - `src/publicTips.ts` — sanitized public tips preview content used by landing page.
@@ -44,9 +45,8 @@ The Odds API / Telegram / external services
 ### Database and storage
 - `src/db.ts` — D1 data access layer.
 - `migrations/*.sql` — schema evolution.
-- `src/storage.ts` — R2 / S3 abstraction.
+- `src/r2Storage.ts` - R2/S3 abstraction, receipt backup, media validation, and analytics.
 - `src/logCleanup.ts` — cleanup of old R2 logs.
-- `src/r2.ts` — R2 analytics exports and storage metadata access.
 - `src/logger.ts` — transaction/error audit logging to R2.
 
 ### Telegram / betting service business logic
@@ -77,7 +77,7 @@ The Odds API / Telegram / external services
 - `src/bot.ts`
 - `src/apiRoutes.ts`
 - `src/db.ts`
-- `src/storage.ts`
+- `src/r2Storage.ts`
 - `src/tips.ts`
 - `src/tipsSettlement.ts`
 
@@ -101,8 +101,7 @@ The Odds API / Telegram / external services
 - `wrangler.toml`
 - `public/manifest.json`
 - `public/favicon.png`
-- `src/storage.ts`
-- `src/r2.ts`
+- `src/r2Storage.ts`
 
 ### Static assets
 - `public/`
@@ -164,7 +163,7 @@ Important files reviewed:
 - `src/apiRoutes.ts`
 - `src/bot.ts`
 - `src/db.ts`
-- `src/storage.ts`
+- `src/r2Storage.ts`
 - `src/config.ts`
 - `src/security.ts`
 - `src/adminSession.ts`
