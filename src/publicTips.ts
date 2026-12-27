@@ -574,8 +574,7 @@ export function publicTipsClientScript(nonce?: string): string {
     if (refreshing || !tipsVisible || document.visibilityState === "hidden") return;
     refreshing = true;
     fetch("/api/tips/preview", {
-      headers: { Accept: "application/json" },
-      cache: "no-store"
+      headers: { Accept: "application/json" }
     })
       .then(function(r){ if (!r.ok) throw new Error("preview unavailable"); return r.json(); })
       .then(function(data){
@@ -591,7 +590,7 @@ export function publicTipsClientScript(nonce?: string): string {
     }, {rootMargin:"300px"});
     observer.observe(root);
   } else { refresh(); }
-  window.setInterval(refresh, 30000);
+  window.setInterval(refresh, 180000);
   document.addEventListener("visibilitychange", function(){
     if (document.visibilityState === "visible") refresh();
   });

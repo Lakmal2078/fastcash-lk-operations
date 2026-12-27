@@ -94,150 +94,157 @@ function emptyWindowStats(label: string): PerformanceWindowStats {
   };
 }
 
-async function queryWindowStats(
-  env: Partial<Env>,
+function buildWindowStatsFromRow(
   label: string,
-  options: { slDate?: string; days?: number }
-): Promise<PerformanceWindowStats> {
+  postRow: Record<string, unknown> | null | undefined,
+  pickRow: Record<string, unknown> | null | undefined,
+  prefix: string
+): PerformanceWindowStats {
+  const posts = Math.max(0, Number(postRow?.[`${prefix}_total`] || 0) || 0);
+  const wonPosts = Math.max(0, Number(postRow?.[`${prefix}_won`] || 0) || 0);
+  const lostPosts = Math.max(0, Number(postRow?.[`${prefix}_lost`] || 0) || 0);
+  const partialPosts = Math.max(0, Number(postRow?.[`${prefix}_partial`] || 0) || 0);
+
+  const picks = Math.max(0, Number(pickRow?.[`${prefix}_picks`] || 0) || 0);
+  const wonPicks = Math.max(0, Number(pickRow?.[`${prefix}_won_picks`] || 0) || 0);
+  const lostPicks = Math.max(0, Number(pickRow?.[`${prefix}_lost_picks`] || 0) || 0);
+  const voidPicks = Math.max(0, Number(pickRow?.[`${prefix}_void_picks`] || 0) || 0);
+  const pendingPicks = Math.max(0, Number(pickRow?.[`${prefix}_pending_picks`] || 0) || 0);
+  const netUnits = round2(Number(pickRow?.[`${prefix}_net_units`] || 0) || 0);
+  const avgOdds = round2(Number(pickRow?.[`${prefix}_avg_odds`] || 0) || 0);
+
+  const decisivePicks = wonPicks + lostPicks;
+  const pickWinRatePct = decisivePicks > 0 ? round1((wonPicks / decisivePicks) * 100) : 0;
+  const decisivePosts = wonPosts + lostPosts + partialPosts;
+  const winRatePct = decisivePosts > 0
+    ? round1((wonPosts / decisivePosts) * 100)
+    : pickWinRatePct;
+  const roiPct = decisivePicks > 0 ? round1((netUnits / decisivePicks) * 100) : 0;
+
+  return {
+    label,
+    posts,
+    wonPosts,
+    lostPosts,
+    partialPosts,
+    picks,
+    wonPicks,
+    lostPicks,
+    voidPicks,
+    pendingPicks,
+    winRatePct,
+    pickWinRatePct,
+    netUnits,
+    roiPct,
+    avgOdds,
+  };
+}
+
+/**
+ * Fetches Today, 7D, 30D, and All-Time window stats in a single pass over tip_posts
+ * and a single pass over tip_results (cutting D1 row reads by 75% vs 4 separate queries).
+ */
+async function queryAllWindowStats(
+  env: Partial<Env>,
+  slDate: string
+): Promise<{
+  today: PerformanceWindowStats;
+  days7: PerformanceWindowStats;
+  days30: PerformanceWindowStats;
+  allTime: PerformanceWindowStats;
+}> {
+  const fallback = {
+    today: emptyWindowStats("Today"),
+    days7: emptyWindowStats("7D"),
+    days30: emptyWindowStats("30D"),
+    allTime: emptyWindowStats("All Time"),
+  };
+
   if (!env.DB || typeof env.DB.prepare !== "function") {
-    return emptyWindowStats(label);
+    return fallback;
   }
 
   try {
-    let postQuery: string;
-    let postBindings: unknown[];
-    let pickQuery: string;
-    let pickBindings: unknown[];
+    const postTs = "COALESCE(settled_at, posted_at, created_at)";
+    const pickTs = "COALESCE(settled_at, created_at)";
 
-    if (options.slDate) {
-      postQuery = `
-        SELECT
-          COUNT(*) AS total,
-          SUM(CASE WHEN result = 'WON' THEN 1 ELSE 0 END) AS won,
-          SUM(CASE WHEN result = 'LOST' THEN 1 ELSE 0 END) AS lost,
-          SUM(CASE WHEN result = 'PARTIAL' THEN 1 ELSE 0 END) AS partial
-        FROM tip_posts
-        WHERE status = 'POSTED'
-          AND result IN ('WON', 'LOST', 'PARTIAL', 'VOID')
-          AND COALESCE(market, '') <> 'fallback'
-          AND date(datetime(COALESCE(settled_at, posted_at, created_at), '+5 hours', '+30 minutes')) = ?
-      `;
-      postBindings = [options.slDate];
+    const postQuery = `
+      SELECT
+        SUM(CASE WHEN date(datetime(${postTs}, '+5 hours', '+30 minutes')) = ? THEN 1 ELSE 0 END) AS t_total,
+        SUM(CASE WHEN date(datetime(${postTs}, '+5 hours', '+30 minutes')) = ? AND result = 'WON' THEN 1 ELSE 0 END) AS t_won,
+        SUM(CASE WHEN date(datetime(${postTs}, '+5 hours', '+30 minutes')) = ? AND result = 'LOST' THEN 1 ELSE 0 END) AS t_lost,
+        SUM(CASE WHEN date(datetime(${postTs}, '+5 hours', '+30 minutes')) = ? AND result = 'PARTIAL' THEN 1 ELSE 0 END) AS t_partial,
 
-      pickQuery = `
-        SELECT
-          SUM(CASE WHEN result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS picks,
-          SUM(CASE WHEN result = 'WON' THEN 1 ELSE 0 END) AS won_picks,
-          SUM(CASE WHEN result = 'LOST' THEN 1 ELSE 0 END) AS lost_picks,
-          SUM(CASE WHEN result = 'VOID' THEN 1 ELSE 0 END) AS void_picks,
-          SUM(CASE WHEN result = 'PENDING' THEN 1 ELSE 0 END) AS pending_picks,
-          COALESCE(SUM(CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END), 0) AS net_units,
-          AVG(CASE WHEN result IN ('WON', 'LOST') AND odds > 0 THEN odds END) AS avg_odds
-        FROM tip_results
-        WHERE date(datetime(COALESCE(settled_at, created_at), '+5 hours', '+30 minutes')) = ?
-      `;
-      pickBindings = [options.slDate];
-    } else if (options.days) {
-      const daysArg = `-${Math.max(1, Math.min(options.days, 365))} days`;
-      postQuery = `
-        SELECT
-          COUNT(*) AS total,
-          SUM(CASE WHEN result = 'WON' THEN 1 ELSE 0 END) AS won,
-          SUM(CASE WHEN result = 'LOST' THEN 1 ELSE 0 END) AS lost,
-          SUM(CASE WHEN result = 'PARTIAL' THEN 1 ELSE 0 END) AS partial
-        FROM tip_posts
-        WHERE status = 'POSTED'
-          AND result IN ('WON', 'LOST', 'PARTIAL', 'VOID')
-          AND COALESCE(market, '') <> 'fallback'
-          AND COALESCE(settled_at, posted_at, created_at) >= datetime('now', ?)
-      `;
-      postBindings = [daysArg];
+        SUM(CASE WHEN ${postTs} >= datetime('now', '-7 days') THEN 1 ELSE 0 END) AS d7_total,
+        SUM(CASE WHEN ${postTs} >= datetime('now', '-7 days') AND result = 'WON' THEN 1 ELSE 0 END) AS d7_won,
+        SUM(CASE WHEN ${postTs} >= datetime('now', '-7 days') AND result = 'LOST' THEN 1 ELSE 0 END) AS d7_lost,
+        SUM(CASE WHEN ${postTs} >= datetime('now', '-7 days') AND result = 'PARTIAL' THEN 1 ELSE 0 END) AS d7_partial,
 
-      pickQuery = `
-        SELECT
-          SUM(CASE WHEN result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS picks,
-          SUM(CASE WHEN result = 'WON' THEN 1 ELSE 0 END) AS won_picks,
-          SUM(CASE WHEN result = 'LOST' THEN 1 ELSE 0 END) AS lost_picks,
-          SUM(CASE WHEN result = 'VOID' THEN 1 ELSE 0 END) AS void_picks,
-          SUM(CASE WHEN result = 'PENDING' THEN 1 ELSE 0 END) AS pending_picks,
-          COALESCE(SUM(CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END), 0) AS net_units,
-          AVG(CASE WHEN result IN ('WON', 'LOST') AND odds > 0 THEN odds END) AS avg_odds
-        FROM tip_results
-        WHERE COALESCE(settled_at, created_at) >= datetime('now', ?)
-      `;
-      pickBindings = [daysArg];
-    } else {
-      postQuery = `
-        SELECT
-          COUNT(*) AS total,
-          SUM(CASE WHEN result = 'WON' THEN 1 ELSE 0 END) AS won,
-          SUM(CASE WHEN result = 'LOST' THEN 1 ELSE 0 END) AS lost,
-          SUM(CASE WHEN result = 'PARTIAL' THEN 1 ELSE 0 END) AS partial
-        FROM tip_posts
-        WHERE status = 'POSTED'
-          AND result IN ('WON', 'LOST', 'PARTIAL', 'VOID')
-          AND COALESCE(market, '') <> 'fallback'
-      `;
-      postBindings = [];
+        SUM(CASE WHEN ${postTs} >= datetime('now', '-30 days') THEN 1 ELSE 0 END) AS d30_total,
+        SUM(CASE WHEN ${postTs} >= datetime('now', '-30 days') AND result = 'WON' THEN 1 ELSE 0 END) AS d30_won,
+        SUM(CASE WHEN ${postTs} >= datetime('now', '-30 days') AND result = 'LOST' THEN 1 ELSE 0 END) AS d30_lost,
+        SUM(CASE WHEN ${postTs} >= datetime('now', '-30 days') AND result = 'PARTIAL' THEN 1 ELSE 0 END) AS d30_partial,
 
-      pickQuery = `
-        SELECT
-          SUM(CASE WHEN result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS picks,
-          SUM(CASE WHEN result = 'WON' THEN 1 ELSE 0 END) AS won_picks,
-          SUM(CASE WHEN result = 'LOST' THEN 1 ELSE 0 END) AS lost_picks,
-          SUM(CASE WHEN result = 'VOID' THEN 1 ELSE 0 END) AS void_picks,
-          SUM(CASE WHEN result = 'PENDING' THEN 1 ELSE 0 END) AS pending_picks,
-          COALESCE(SUM(CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END), 0) AS net_units,
-          AVG(CASE WHEN result IN ('WON', 'LOST') AND odds > 0 THEN odds END) AS avg_odds
-        FROM tip_results
-      `;
-      pickBindings = [];
-    }
+        COUNT(*) AS all_total,
+        SUM(CASE WHEN result = 'WON' THEN 1 ELSE 0 END) AS all_won,
+        SUM(CASE WHEN result = 'LOST' THEN 1 ELSE 0 END) AS all_lost,
+        SUM(CASE WHEN result = 'PARTIAL' THEN 1 ELSE 0 END) AS all_partial
+      FROM tip_posts
+      WHERE status = 'POSTED'
+        AND result IN ('WON', 'LOST', 'PARTIAL', 'VOID')
+        AND COALESCE(market, '') <> 'fallback'
+    `;
 
-    const postRow = await env.DB.prepare(postQuery).bind(...postBindings).first<Record<string, unknown>>();
-    const pickRow = await env.DB.prepare(pickQuery).bind(...pickBindings).first<Record<string, unknown>>();
+    const pickQuery = `
+      SELECT
+        SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS t_picks,
+        SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result = 'WON' THEN 1 ELSE 0 END) AS t_won_picks,
+        SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result = 'LOST' THEN 1 ELSE 0 END) AS t_lost_picks,
+        SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result = 'VOID' THEN 1 ELSE 0 END) AS t_void_picks,
+        SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result = 'PENDING' THEN 1 ELSE 0 END) AS t_pending_picks,
+        COALESCE(SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? THEN (CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END) ELSE 0 END), 0) AS t_net_units,
+        AVG(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result IN ('WON', 'LOST') AND odds > 0 THEN odds END) AS t_avg_odds,
 
-    const posts = Math.max(0, Number(postRow?.total || 0) || 0);
-    const wonPosts = Math.max(0, Number(postRow?.won || 0) || 0);
-    const lostPosts = Math.max(0, Number(postRow?.lost || 0) || 0);
-    const partialPosts = Math.max(0, Number(postRow?.partial || 0) || 0);
+        SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS d7_picks,
+        SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result = 'WON' THEN 1 ELSE 0 END) AS d7_won_picks,
+        SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result = 'LOST' THEN 1 ELSE 0 END) AS d7_lost_picks,
+        SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result = 'VOID' THEN 1 ELSE 0 END) AS d7_void_picks,
+        SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result = 'PENDING' THEN 1 ELSE 0 END) AS d7_pending_picks,
+        COALESCE(SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') THEN (CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END) ELSE 0 END), 0) AS d7_net_units,
+        AVG(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result IN ('WON', 'LOST') AND odds > 0 THEN odds END) AS d7_avg_odds,
 
-    const picks = Math.max(0, Number(pickRow?.picks || 0) || 0);
-    const wonPicks = Math.max(0, Number(pickRow?.won_picks || 0) || 0);
-    const lostPicks = Math.max(0, Number(pickRow?.lost_picks || 0) || 0);
-    const voidPicks = Math.max(0, Number(pickRow?.void_picks || 0) || 0);
-    const pendingPicks = Math.max(0, Number(pickRow?.pending_picks || 0) || 0);
-    const netUnits = round2(Number(pickRow?.net_units || 0) || 0);
-    const avgOdds = round2(Number(pickRow?.avg_odds || 0) || 0);
+        SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS d30_picks,
+        SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result = 'WON' THEN 1 ELSE 0 END) AS d30_won_picks,
+        SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result = 'LOST' THEN 1 ELSE 0 END) AS d30_lost_picks,
+        SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result = 'VOID' THEN 1 ELSE 0 END) AS d30_void_picks,
+        SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result = 'PENDING' THEN 1 ELSE 0 END) AS d30_pending_picks,
+        COALESCE(SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') THEN (CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END) ELSE 0 END), 0) AS d30_net_units,
+        AVG(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result IN ('WON', 'LOST') AND odds > 0 THEN odds END) AS d30_avg_odds,
 
-    const decisivePicks = wonPicks + lostPicks;
-    const pickWinRatePct = decisivePicks > 0 ? round1((wonPicks / decisivePicks) * 100) : 0;
-    const decisivePosts = wonPosts + lostPosts + partialPosts;
-    const winRatePct = decisivePosts > 0
-      ? round1((wonPosts / decisivePosts) * 100)
-      : pickWinRatePct;
-    const roiPct = decisivePicks > 0 ? round1((netUnits / decisivePicks) * 100) : 0;
+        SUM(CASE WHEN result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS all_picks,
+        SUM(CASE WHEN result = 'WON' THEN 1 ELSE 0 END) AS all_won_picks,
+        SUM(CASE WHEN result = 'LOST' THEN 1 ELSE 0 END) AS all_lost_picks,
+        SUM(CASE WHEN result = 'VOID' THEN 1 ELSE 0 END) AS all_void_picks,
+        SUM(CASE WHEN result = 'PENDING' THEN 1 ELSE 0 END) AS all_pending_picks,
+        COALESCE(SUM(CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END), 0) AS all_net_units,
+        AVG(CASE WHEN result IN ('WON', 'LOST') AND odds > 0 THEN odds END) AS all_avg_odds
+      FROM tip_results
+    `;
+
+    const [postRow, pickRow] = await Promise.all([
+      env.DB.prepare(postQuery).bind(slDate, slDate, slDate, slDate).first<Record<string, unknown>>(),
+      env.DB.prepare(pickQuery).bind(slDate, slDate, slDate, slDate, slDate, slDate, slDate).first<Record<string, unknown>>(),
+    ]);
 
     return {
-      label,
-      posts,
-      wonPosts,
-      lostPosts,
-      partialPosts,
-      picks,
-      wonPicks,
-      lostPicks,
-      voidPicks,
-      pendingPicks,
-      winRatePct,
-      pickWinRatePct,
-      netUnits,
-      roiPct,
-      avgOdds,
+      today: buildWindowStatsFromRow("Today", postRow, pickRow, "t"),
+      days7: buildWindowStatsFromRow("7D", postRow, pickRow, "d7"),
+      days30: buildWindowStatsFromRow("30D", postRow, pickRow, "d30"),
+      allTime: buildWindowStatsFromRow("All Time", postRow, pickRow, "all"),
     };
   } catch (err) {
-    console.warn(`[TipsPerformance] Window query failed (${label}):`, err instanceof Error ? err.message : err);
-    return emptyWindowStats(label);
+    console.warn("[TipsPerformance] Consolidated window query failed:", err instanceof Error ? err.message : err);
+    return fallback;
   }
 }
 
@@ -262,12 +269,7 @@ export async function getDetailedPerformanceReport(
     return empty;
   }
 
-  const [today, days7, days30, allTime] = await Promise.all([
-    queryWindowStats(env, "Today", { slDate }),
-    queryWindowStats(env, "7D", { days: 7 }),
-    queryWindowStats(env, "30D", { days: 30 }),
-    queryWindowStats(env, "All Time", {}),
-  ]);
+  const { today, days7, days30, allTime } = await queryAllWindowStats(env, slDate);
 
   let bySport: SportPerformanceItem[] = [];
   let recentForm: Array<"W" | "L" | "V"> = [];

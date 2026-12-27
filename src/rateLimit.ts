@@ -153,22 +153,27 @@ export class RateLimiter {
       specs.push({ key: `telegram:user:${userId}:${this.windowMs}`, limit: this.maxPerUser, windowMs: this.windowMs });
     }
 
-    const states = await consumeRateLimitBuckets(this.db, specs, now);
-    if (states.length > 0 && !states[0].consumed) {
-      const global = states.find((state) => state.bucket_key === specs[0].key);
-      const user = userId !== undefined
-        ? states.find((state) => state.bucket_key === specs[1].key)
-        : undefined;
-      const blockedByUser = Boolean(user && user.count >= this.maxPerUser);
-      const blocked = blockedByUser ? user! : global!;
-      return {
-        allowed: false,
-        retryAfterMs: Math.max(0, blocked.reset_at - now),
-        scope: blockedByUser ? "user" : "global",
-        blockMessage: this.blockMessage,
-      };
+    try {
+      const states = await consumeRateLimitBuckets(this.db, specs, now);
+      if (states.length > 0 && !states[0].consumed) {
+        const global = states.find((state) => state.bucket_key === specs[0].key);
+        const user = userId !== undefined
+          ? states.find((state) => state.bucket_key === specs[1].key)
+          : undefined;
+        const blockedByUser = Boolean(user && user.count >= this.maxPerUser);
+        const blocked = blockedByUser ? user! : global!;
+        return {
+          allowed: false,
+          retryAfterMs: Math.max(0, blocked.reset_at - now),
+          scope: blockedByUser ? "user" : "global",
+          blockMessage: this.blockMessage,
+        };
+      }
+      return { allowed: true };
+    } catch (err) {
+      console.warn("[RateLimiter] D1 rate limit check failed, falling back to in-memory limiter:", err instanceof Error ? err.message : err);
+      return this.check(userId, now);
     }
-    return { allowed: true };
   }
 
   async checkScopePersistent(
@@ -182,20 +187,25 @@ export class RateLimiter {
 
     const windowMs = rule.windowMs ?? this.windowMs;
     const key = `telegram:scope:${scopeName}:${userId}:${windowMs}`;
-    const [bucket] = await consumeRateLimitBuckets(
-      this.db,
-      [{ key, limit: rule.maxPerUser, windowMs }],
-      now
-    );
-    if (bucket && !bucket.consumed) {
-      return {
-        allowed: false,
-        retryAfterMs: Math.max(0, bucket.reset_at - now),
-        scope: `scope:${scopeName}`,
-        blockMessage: rule.blockMessage || this.blockMessage,
-      };
+    try {
+      const [bucket] = await consumeRateLimitBuckets(
+        this.db,
+        [{ key, limit: rule.maxPerUser, windowMs }],
+        now
+      );
+      if (bucket && !bucket.consumed) {
+        return {
+          allowed: false,
+          retryAfterMs: Math.max(0, bucket.reset_at - now),
+          scope: `scope:${scopeName}`,
+          blockMessage: rule.blockMessage || this.blockMessage,
+        };
+      }
+      return { allowed: true };
+    } catch (err) {
+      console.warn(`[RateLimiter] D1 scope check (${scopeName}) failed, falling back to in-memory limiter:`, err instanceof Error ? err.message : err);
+      return this.checkScope(scopeName, userId, rule, now);
     }
-    return { allowed: true };
   }
 
   async checkCommandPersistent(

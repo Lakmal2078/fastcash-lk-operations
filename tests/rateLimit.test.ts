@@ -267,5 +267,30 @@ describe("RateLimiter (global rate limiting)", () => {
     expect(adminRl.checkScope("tips", 999, rule, clock.now()).allowed).toBe(true);
     expect(adminRl.checkScope("tips", 999, rule, clock.now()).allowed).toBe(true);
   });
+
+  it("falls back to in-memory limiting when D1 throws a quota or transient error", async () => {
+    const failingDb = {
+      prepare: () => ({ bind: () => ({}) }),
+      batch: async () => {
+        throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit.");
+      },
+    } as any;
+
+    const clock = makeClock();
+    const rl = new RateLimiter({
+      db: failingDb,
+      windowMs: 60_000,
+      maxPerUser: 2,
+      maxGlobal: 10,
+      commandLimits: { tips: { windowMs: 60_000, maxPerUser: 1 } },
+    });
+
+    expect((await rl.checkPersistent(55, clock.now())).allowed).toBe(true);
+    expect((await rl.checkPersistent(55, clock.now())).allowed).toBe(true);
+    expect((await rl.checkPersistent(55, clock.now())).allowed).toBe(false);
+
+    expect((await rl.checkCommandPersistent("tips", 55, clock.now())).allowed).toBe(true);
+    expect((await rl.checkCommandPersistent("tips", 55, clock.now())).allowed).toBe(false);
+  });
 });
 

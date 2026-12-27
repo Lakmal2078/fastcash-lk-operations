@@ -343,20 +343,34 @@ function createInMemoryD1(seed?: Partial<InMemoryTables>): { db: any; tables: In
     }
 
     // 7. tip_posts & tip_results
-    if (q.includes("FROM tip_posts") && q.includes("COUNT(*) AS total")) {
-      const slDate = args.length === 1 && /^\d{4}-\d{2}-\d{2}$/.test(String(args[0])) ? String(args[0]) : null;
-      const filtered = tables.tipPosts.filter((p) => {
+    if (q.includes("FROM tip_posts") && (q.includes("COUNT(*) AS all_total") || q.includes("COUNT(*) AS total"))) {
+      const slDate = args.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(args[0])) ? String(args[0]) : null;
+      const base = tables.tipPosts.filter((p) => {
         if (p.status !== "POSTED") return false;
         if (!["WON", "LOST", "PARTIAL", "VOID"].includes(String(p.result || ""))) return false;
         if ((p.market || "") === "fallback") return false;
-        if (slDate && p.sl_date !== slDate) return false;
         return true;
       });
+      const todayRows = base.filter((p) => !slDate || p.sl_date === slDate);
+      if (q.includes("COUNT(*) AS all_total")) {
+        const statsFor = (rows: typeof base, prefix: string) => ({
+          [`${prefix}_total`]: rows.length,
+          [`${prefix}_won`]: rows.filter((p) => p.result === "WON").length,
+          [`${prefix}_lost`]: rows.filter((p) => p.result === "LOST").length,
+          [`${prefix}_partial`]: rows.filter((p) => p.result === "PARTIAL").length,
+        });
+        return {
+          ...statsFor(todayRows, "t"),
+          ...statsFor(base, "d7"),
+          ...statsFor(base, "d30"),
+          ...statsFor(base, "all"),
+        };
+      }
       return {
-        total: filtered.length,
-        won: filtered.filter((p) => p.result === "WON").length,
-        lost: filtered.filter((p) => p.result === "LOST").length,
-        partial: filtered.filter((p) => p.result === "PARTIAL").length,
+        total: todayRows.length,
+        won: todayRows.filter((p) => p.result === "WON").length,
+        lost: todayRows.filter((p) => p.result === "LOST").length,
+        partial: todayRows.filter((p) => p.result === "PARTIAL").length,
       };
     }
 
@@ -397,26 +411,48 @@ function createInMemoryD1(seed?: Partial<InMemoryTables>): { db: any; tables: In
         return { results: [...bySport.values()] };
       }
 
-      const slDate = args.length === 1 && /^\d{4}-\d{2}-\d{2}$/.test(String(args[0])) ? String(args[0]) : null;
-      const filtered = tables.tipResults.filter((r) => !slDate || r.sl_date === slDate);
-      const won = filtered.filter((r) => r.result === "WON");
-      const lost = filtered.filter((r) => r.result === "LOST");
-      const voidR = filtered.filter((r) => r.result === "VOID");
-      const pending = filtered.filter((r) => r.result === "PENDING");
-      const net = won.reduce((s, r) => s + (Number(r.odds || 1) - 1), 0) - lost.length;
-      const decisive = [...won, ...lost];
-      const avgOdds = decisive.length > 0
-        ? decisive.reduce((s, r) => s + Number(r.odds || 0), 0) / decisive.length
-        : 0;
-      return {
-        picks: won.length + lost.length + voidR.length,
-        won_picks: won.length,
-        lost_picks: lost.length,
-        void_picks: voidR.length,
-        pending_picks: pending.length,
-        net_units: net,
-        avg_odds: avgOdds,
+      const slDate = args.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(args[0])) ? String(args[0]) : null;
+      const computePickStats = (rows: typeof tables.tipResults) => {
+        const won = rows.filter((r) => r.result === "WON");
+        const lost = rows.filter((r) => r.result === "LOST");
+        const voidR = rows.filter((r) => r.result === "VOID");
+        const pending = rows.filter((r) => r.result === "PENDING");
+        const net = won.reduce((s, r) => s + (Number(r.odds || 1) - 1), 0) - lost.length;
+        const decisive = [...won, ...lost];
+        const avgOdds = decisive.length > 0
+          ? decisive.reduce((s, r) => s + Number(r.odds || 0), 0) / decisive.length
+          : 0;
+        return {
+          picks: won.length + lost.length + voidR.length,
+          won_picks: won.length,
+          lost_picks: lost.length,
+          void_picks: voidR.length,
+          pending_picks: pending.length,
+          net_units: net,
+          avg_odds: avgOdds,
+        };
       };
+      const todayRows = tables.tipResults.filter((r) => !slDate || r.sl_date === slDate);
+      if (q.includes("AS all_net_units")) {
+        const prefixObj = (s: ReturnType<typeof computePickStats>, prefix: string) => ({
+          [`${prefix}_picks`]: s.picks,
+          [`${prefix}_won_picks`]: s.won_picks,
+          [`${prefix}_lost_picks`]: s.lost_picks,
+          [`${prefix}_void_picks`]: s.void_picks,
+          [`${prefix}_pending_picks`]: s.pending_picks,
+          [`${prefix}_net_units`]: s.net_units,
+          [`${prefix}_avg_odds`]: s.avg_odds,
+        });
+        const t = computePickStats(todayRows);
+        const all = computePickStats(tables.tipResults);
+        return {
+          ...prefixObj(t, "t"),
+          ...prefixObj(all, "d7"),
+          ...prefixObj(all, "d30"),
+          ...prefixObj(all, "all"),
+        };
+      }
+      return computePickStats(todayRows);
     }
 
     if (q.includes("SELECT result FROM tip_results")) {

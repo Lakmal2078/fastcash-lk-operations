@@ -28,6 +28,26 @@ export const WORKER_CRONS = {
 
 let registeredCommandsToken: string | null = null;
 
+// Short-lived isolate cache keyed by D1 binding so warm Worker isolates avoid redundant D1 reads
+// for public read-only endpoints while keeping distinct test DB mocks isolated.
+const PUBLIC_TIPS_CACHE_TTL_MS = 120_000;
+const PUBLIC_TIPS_CACHE_CONTROL = "public, max-age=60, s-maxage=180, stale-while-revalidate=300";
+const publicTipsIsolateCache = new WeakMap<object, Map<number, { expiresAt: number; payload: unknown }>>();
+
+type EdgeCache = {
+  match(request: Request): Promise<Response | undefined>;
+  put(request: Request, response: Response): Promise<void>;
+};
+
+function getDefaultEdgeCache(): EdgeCache | null {
+  try {
+    const cacheStorage = (globalThis as unknown as { caches?: { default?: EdgeCache } }).caches;
+    return cacheStorage?.default ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const publicCommands = [
   { command: "start", description: "Start the bot" }, { command: "menu", description: "Open the main menu" },
   { command: "tips", description: "View latest free betting tips" }, { command: "scores", description: "Live match scores & results" },
@@ -212,11 +232,45 @@ export default {
       // Public read-only landing-page feed. Only sanitized tip fields and a 7-day
       // settlement summary are exposed; no Telegram IDs, payment data, or secrets.
       if (path === "/api/tips/preview" && (method === "GET" || method === "HEAD")) {
-        const headers = { "Cache-Control": "no-store", ...securityHeaders() };
+        const headers = { ...securityHeaders(), "Cache-Control": PUBLIC_TIPS_CACHE_CONTROL };
         if (method === "HEAD") return finish(new Response(null, { status: 200, headers }));
         const requestedLimit = Number.parseInt(url.searchParams.get("limit") || "12", 10);
         const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(requestedLimit, 20)) : 12;
-        return finish(json(await getPublicTips(env, limit), 200, headers));
+
+        const cacheKey = new Request(`${url.origin}/api/tips/preview?limit=${limit}`, { method: "GET" });
+        const edgeCache = getDefaultEdgeCache();
+        if (edgeCache) {
+          try {
+            const cached = await edgeCache.match(cacheKey);
+            if (cached) return finish(cached);
+          } catch {}
+        }
+
+        const nowMs = Date.now();
+        const dbKey = env.DB as unknown as object | undefined;
+        if (dbKey) {
+          const hit = publicTipsIsolateCache.get(dbKey)?.get(limit);
+          if (hit && hit.expiresAt > nowMs) {
+            return finish(json(hit.payload, 200, headers));
+          }
+        }
+
+        const payload = await getPublicTips(env, limit);
+        if (dbKey) {
+          let map = publicTipsIsolateCache.get(dbKey);
+          if (!map) {
+            map = new Map();
+            publicTipsIsolateCache.set(dbKey, map);
+          }
+          map.set(limit, { expiresAt: nowMs + PUBLIC_TIPS_CACHE_TTL_MS, payload });
+        }
+
+        const response = json(payload, 200, headers);
+        if (edgeCache) {
+          const putTask = edgeCache.put(cacheKey, response.clone()).catch(() => {});
+          if (ctx?.waitUntil) ctx.waitUntil(putTask);
+        }
+        return finish(response);
       }
 
       const apiResponse = await handleApiRequest(request, env, { runtime: "cf-worker", ...(ctx ? { executionContext: ctx } : {}) });

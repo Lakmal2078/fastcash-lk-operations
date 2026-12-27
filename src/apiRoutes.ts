@@ -979,14 +979,31 @@ export async function handleApiRequest(
 
   // Tips Performance & Click Statistics API (/api/tips/stats)
   if (path === "/api/tips/stats" && (method === "GET" || method === "HEAD")) {
+    const cacheHeaders = { ...securityHeaders(), "Cache-Control": "public, max-age=60, s-maxage=180, stale-while-revalidate=300" };
     if (method === "HEAD") {
       return new Response(null, {
         status: 200,
-        headers: { "Cache-Control": "no-store", ...securityHeaders() },
+        headers: cacheHeaders,
       });
     }
     const days = parseInt(url.searchParams.get("days") || "7", 10);
     const safeDays = Math.max(1, Math.min(days, 90));
+    const edgeCache = (globalThis as unknown as {
+      caches?: {
+        default?: {
+          match(request: Request): Promise<Response | undefined>;
+          put(request: Request, response: Response): Promise<void>;
+        };
+      };
+    }).caches?.default;
+    const cacheKey = new Request(`${url.origin}/api/tips/stats?days=${safeDays}`, { method: "GET" });
+    if (edgeCache) {
+      try {
+        const cached = await edgeCache.match(cacheKey);
+        if (cached) return cached;
+      } catch {}
+    }
+
     const stats = await getTipsPerformanceStats(env, safeDays);
 
     let clickCount = 0;
@@ -999,12 +1016,17 @@ export async function handleApiRequest(
       } catch {}
     }
 
-    return json({
+    const response = json({
       ok: true,
       windowDays: safeDays,
       tips: stats,
       totalClicks: clickCount,
-    });
+    }, 200, cacheHeaders);
+    if (edgeCache) {
+      const putTask = edgeCache.put(cacheKey, response.clone()).catch(() => {});
+      if (options?.executionContext?.waitUntil) options.executionContext.waitUntil(putTask);
+    }
+    return response;
   }
 
   // Admin BotFather Description Photo upload / reset (stored in R2)
