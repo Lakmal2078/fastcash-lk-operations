@@ -1,4 +1,4 @@
-import type { Env, ExecutionContext } from "./types";
+import type { Env, ExecutionContext, SystemStats } from "./types";
 import { normalizePublicBaseUrl } from "./pageShell";
 import { handleSeoCrawlerFiles } from "./seoContentPages";
 import { OG_IMAGE_PNG, OG_IMAGE_JPEG } from "./ogImage";
@@ -1540,10 +1540,25 @@ export async function handleApiRequest(
     const safeDays = Math.max(1, Math.min(daysParam, 90));
     const metricParam = url.searchParams.get("metric") === "count" ? "count" : "volume";
 
+    const emptyStats: SystemStats = {
+      totalUsers: 0,
+      todayUsers: 0,
+      pendingDeposits: 0,
+      approvedDepositsCount: 0,
+      approvedDepositsVolume: 0,
+      rejectedDepositsCount: 0,
+      pendingWithdrawals: 0,
+      approvedWithdrawalsCount: 0,
+      approvedWithdrawalsVolume: 0,
+      rejectedWithdrawalsCount: 0,
+      todayDepositsVolume: 0,
+      todayWithdrawalsVolume: 0,
+    };
+
     try {
       const [stats, trends, dashboard, r2Analytics, funnel, oddsBudget, tipsPerformance, recentValueAlerts, oddsMonitor, channelGrowth] = await Promise.all([
-        getStats(env.DB),
-        getDailyFinancialTrends(env.DB, safeDays),
+        getStats(env.DB).catch(() => emptyStats),
+        getDailyFinancialTrends(env.DB, safeDays).catch(() => []),
         getOperationsDashboard(env.DB).catch(() => null),
         getR2StorageAnalytics(env).catch(() => undefined),
         getAttributionFunnelStats(env.DB, safeDays).catch(() => undefined),
