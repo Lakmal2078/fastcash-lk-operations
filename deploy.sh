@@ -229,10 +229,29 @@ if [[ "${SKIP_MIGRATION:-0}" == "1" ]]; then
   warn "SKIP_MIGRATION=1 — migration step skipped (local/manual only)."
 else
   info "Checking remote D1 migration state..."
-  "${WRANGLER_DEPLOY[@]}" d1 migrations list "$DB_IDENTIFIER" --remote
-  info "Applying pending D1 migrations..."
-  "${WRANGLER_DEPLOY[@]}" d1 migrations apply "$DB_IDENTIFIER" --remote
-  success "D1 migrations applied."
+  MIGRATION_LIST_EXIT=0
+  MIGRATION_LIST_OUT="$("${WRANGLER_DEPLOY[@]}" d1 migrations list "$DB_IDENTIFIER" --remote 2>&1)" || MIGRATION_LIST_EXIT=$?
+  echo "$MIGRATION_LIST_OUT"
+  if [[ "$MIGRATION_LIST_EXIT" -ne 0 ]]; then
+    if grep -qE 'code: 7500|exceeded D1.s free tier daily row read limit' <<< "$MIGRATION_LIST_OUT"; then
+      if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+        CHANGED_MIGRATIONS="$(git diff --name-only HEAD~1 HEAD -- migrations/ 2>/dev/null || true)"
+        if [[ -z "$CHANGED_MIGRATIONS" ]]; then
+          warn "D1 free-tier daily row read limit reached (code 7500) and no migration files changed in the latest commit; skipping remote migration check so Worker deployment can proceed."
+        else
+          die "D1 free-tier daily row read limit reached (code 7500), and migrations/ changed in the latest commit ($CHANGED_MIGRATIONS); cannot deploy safely without applying migrations."
+        fi
+      else
+        die "D1 free-tier daily row read limit reached (code 7500) and git history (HEAD~1) is unavailable to verify whether migrations/ changed."
+      fi
+    else
+      exit "$MIGRATION_LIST_EXIT"
+    fi
+  else
+    info "Applying pending D1 migrations..."
+    "${WRANGLER_DEPLOY[@]}" d1 migrations apply "$DB_IDENTIFIER" --remote
+    success "D1 migrations applied."
+  fi
 fi
 
 # ── Deploy Worker ──────────────────────────────────────────────────────
