@@ -230,11 +230,14 @@ export async function updateTelegramMessageWithResults(
     : rawChannelTarget.replace(/^id:\s*/i, "").trim();
 
   const wonCount = picks.filter((p) => p.result === "WON").length;
+  const pendingCount = picks.filter((p) => p.result === "PENDING").length;
   const totalCount = picks.length;
   const winPercent = totalCount > 0 ? Math.round((wonCount / totalCount) * 100) : 0;
 
   const badgeHeader =
-    overallResult === "WON"
+    pendingCount > 0
+      ? `📊 *LIVE RESULTS: ${wonCount}/${totalCount} WON (${pendingCount} Pending)* ⏳`
+      : overallResult === "WON"
       ? `🏆 *RESULTS: 100% WON! (${wonCount}/${totalCount})* ✅`
       : overallResult === "PARTIAL" || wonCount > 0
       ? `📊 *RESULTS: ${wonCount}/${totalCount} WON (${winPercent}%)* 🎯`
@@ -334,7 +337,7 @@ export async function settlePendingTips(
     FROM tip_posts
     WHERE status = 'POSTED'
       AND (result IS NULL OR result = 'PENDING' OR (result IN ('WON','LOST','VOID','PARTIAL') AND telegram_edited_at IS NULL))
-      AND (commence_time IS NULL OR datetime(commence_time) <= datetime('now'))
+      AND (tips_json IS NOT NULL OR commence_time IS NULL OR datetime(commence_time) <= datetime('now'))
       AND (? = 1 OR next_retry_at IS NULL OR datetime(next_retry_at) <= datetime('now') OR result IN ('WON','LOST','VOID','PARTIAL'))
     ORDER BY CASE WHEN last_checked_at IS NULL THEN 0 ELSE 1 END,
              last_checked_at ASC,
@@ -443,6 +446,7 @@ export async function settlePendingTips(
 
   // Prepare result upserts in memory and send them in bounded transactional batches.
   const resultWrites: Array<{ postId: number; statement: any }> = [];
+  const newlySettledByPost = new Set<number>();
   for (const post of rows) {
     const picks = parsedByPost.get(Number(post.id)) || [];
     for (const pick of picks) {
@@ -453,11 +457,15 @@ export async function settlePendingTips(
       const explicitlyVoided = Boolean(event?.cancelled) || /cancelled|canceled|postponed|abandoned/.test(eventStatus);
       if (explicitlyVoided) {
         pick.result = "VOID"; pick.completed = 1; pick.settled_at = nowIso;
+        newlySettledByPost.add(Number(post.id));
       } else if (event?.completed === true) {
         const evaluated = evaluatePickResult(pick.selection, pick.home_team, pick.away_team, event.scores, true);
         pick.result = evaluated.result;
         pick.score_home = evaluated.scoreHome; pick.score_away = evaluated.scoreAway;
-        if (evaluated.result !== "PENDING") { pick.completed = 1; pick.settled_at = nowIso; }
+        if (evaluated.result !== "PENDING") {
+          pick.completed = 1; pick.settled_at = nowIso;
+          newlySettledByPost.add(Number(post.id));
+        }
       }
       if (pick.result === "WON") summary.wonPicks++;
       if (pick.result === "LOST") summary.lostPicks++;
@@ -555,7 +563,10 @@ export async function settlePendingTips(
           settlement_note=?, updated_at=datetime('now')
         WHERE id=? AND (result IS NULL OR result='PENDING')
       `).bind(nowIso, `+${retryMinutes} minutes`, note, post.id);
-      postUpdates.push({ postId: Number(post.id), kind: "retry", statement, picks });
+      postUpdates.push({
+        postId: Number(post.id), kind: "retry", statement, picks,
+        messageId: post.message_id ? Number(post.message_id) : undefined,
+      });
     }
   }
 
@@ -570,6 +581,16 @@ export async function settlePendingTips(
     for (const entry of chunk) {
       if (entry.kind === "retry") {
         summary.requeuedBackoff = (summary.requeuedBackoff || 0) + 1;
+        if (
+          options?.sendTelegramUpdate !== false &&
+          entry.messageId &&
+          newlySettledByPost.has(entry.postId) &&
+          !failedWritePosts.has(entry.postId)
+        ) {
+          if (await updateTelegramMessageWithResults(env, entry.messageId, entry.picks, "PARTIAL")) {
+            summary.editedTelegramMessages++;
+          }
+        }
         continue;
       }
       summary.settledPosts++;

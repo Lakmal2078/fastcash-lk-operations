@@ -35,7 +35,6 @@ const MAJOR_SPORTS_PRIORITY: readonly string[] = [
   "soccer_uefa_europa_league",
   "basketball_nba",
   "cricket_odi",
-  "cricket_test_match",
   "cricket_international_t20",
   "icehockey_nhl",
   "tennis_atp",
@@ -379,7 +378,7 @@ function sportMatchesGroup(sport: OddsSport, group: string): boolean {
   if (group === "football") return haystack.includes("soccer") || haystack.includes("football");
   if (group === "basketball") return haystack.includes("basketball");
   if (group === "tennis") return haystack.includes("tennis") && !haystack.includes("table tennis");
-  if (group === "cricket") return haystack.includes("cricket");
+  if (group === "cricket") return haystack.includes("cricket") && !haystack.includes("test_match") && !haystack.includes("test match");
   if (group === "table_tennis") return haystack.includes("table tennis") || haystack.includes("table_tennis") || haystack.includes("table-tennis");
   if (group === "esports") return haystack.includes("esport") || /(^|[._-])(cs2|csgo|dota2|valorant|lol)([._-]|$)/.test(haystack);
   if (group === "mma") return haystack.includes("mma") || haystack.includes("ufc") || haystack.includes("boxing") || haystack.includes("bellator");
