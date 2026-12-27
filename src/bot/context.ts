@@ -29,8 +29,13 @@ export interface CallbackInput {
 }
 
 export async function getUserLang(database: import("../types").D1Database, userId: number): Promise<Language> {
-  const user = await db.getUser(database, userId);
-  return (user?.language as Language) || "si";
+  try {
+    const user = await db.getUser(database, userId);
+    return (user?.language as Language) || "si";
+  } catch (err) {
+    console.warn("[Bot] getUserLang D1 fallback to 'si':", err);
+    return "si";
+  }
 }
 
 /** Edit the current message when possible, falling back to sending a new reply. */

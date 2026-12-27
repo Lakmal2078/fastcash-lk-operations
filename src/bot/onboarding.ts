@@ -131,12 +131,15 @@ export function registerOnboarding(runtime: BotRuntime) {
       }).catch(() => {});
     }
 
-    await db.saveUser(env.DB, user.id, user.username || null, user.first_name || null, referredBy, lang);
-    if (referredBy && referredBy !== user.id) {
-      await db.addReferral(env.DB, referredBy, user.id);
+    try {
+      await db.saveUser(env.DB, user.id, user.username || null, user.first_name || null, referredBy, lang);
+      if (referredBy && referredBy !== user.id) {
+        await db.addReferral(env.DB, referredBy, user.id);
+      }
+      await db.clearUserState(env.DB, user.id);
+    } catch (err) {
+      console.warn("[Onboarding] D1 user save/state clear skipped:", err);
     }
-
-    await db.clearUserState(env.DB, user.id);
 
     if (depositPrefillAmount !== null) {
       const amountLine = lang === "en"

@@ -18,7 +18,12 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
     const user = ctx.from;
     if (!user) return;
 
-    const state = await db.getUserState(env.DB, user.id);
+    let state: Awaited<ReturnType<typeof db.getUserState>> = null;
+    try {
+      state = await db.getUserState(env.DB, user.id);
+    } catch (err) {
+      console.warn("[Messages] getUserState D1 fallback to null:", err);
+    }
     const lang = await getUserLang(env.DB, user.id);
     const dict = t(lang);
 
