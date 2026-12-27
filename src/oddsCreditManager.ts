@@ -263,8 +263,13 @@ export async function canMakeOddsRequest(
     }
   }
 
-  // Enforce individual feature bucket caps for add-on features so Scheduled Tips keeps its 519 + 81 reserve.
-  if (bucket === "odds_refresh" || bucket === "on_demand" || bucket === "scores") {
+  // Enforce individual feature bucket caps for add-on features so Scheduled Tips keeps its 519 + 81 reserve,
+  // while allowing settlement retries (isSettlementRetry: true) to settle pending tips until HARD_STOP_1000.
+  if (
+    bucket === "odds_refresh" ||
+    bucket === "on_demand" ||
+    (bucket === "scores" && options?.isSettlementRetry !== true)
+  ) {
     const bState = summary.buckets[bucket];
     if (bState.used + cost > bState.cap) {
       return {

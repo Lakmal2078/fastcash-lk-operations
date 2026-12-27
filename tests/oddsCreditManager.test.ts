@@ -629,6 +629,17 @@ describe("Odds API 1,000-credit budget governance", () => {
       expect((await canMakeOddsRequest(env, "scores", 1, { isSettlementRetry: true })).allowed).toBe(true);
       expect((await canMakeOddsRequest(env, "tips", 1)).allowed).toBe(true);
 
+      // Exhaust scores bucket (160/160): blocks live polling (isSettlementRetry: false) but still allows settlement retries
+      tables.buckets.set(`${month}:scores`, {
+        month_utc: month,
+        bucket: "scores",
+        credits_used: 160,
+        call_count: 98,
+        updated_at: new Date().toISOString(),
+      });
+      expect((await canMakeOddsRequest(env, "scores", 2, { isSettlementRetry: false })).allowed).toBe(false);
+      expect((await canMakeOddsRequest(env, "scores", 2, { isSettlementRetry: true })).allowed).toBe(true);
+
       // Set total used to 955 (CRITICAL_950): blocks on_demand & odds_refresh, allows tips
       tables.keysMonthly.get(`${month}:1`)!.requests_used = 500;
       tables.keysMonthly.get(`${month}:1`)!.requests_remaining = 0;

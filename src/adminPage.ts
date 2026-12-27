@@ -1878,7 +1878,14 @@ Tap 'Start' below to begin now! 👇</div>
               return;
             }
             var s = res.data.summary || {};
-            setOddsActionStatus("Settled " + (s.settledPosts || 0) + " posts / " + (s.settledPicks || 0) + " picks.", "#10b981");
+            var settledPicksCount = (s.wonPicks || 0) + (s.lostPicks || 0) + (s.voidPicks || 0);
+            var wlv = (s.wonPicks || 0) + "W/" + (s.lostPicks || 0) + "L/" + (s.voidPicks || 0) + "V";
+            var errs = Array.isArray(s.errors) ? s.errors : [];
+            if (errs.length > 0) {
+              setOddsActionStatus("Settled " + (s.settledPosts || 0) + " posts / " + settledPicksCount + " picks (" + wlv + ") · " + errs[0], "#fbbf24");
+            } else {
+              setOddsActionStatus("Settled " + (s.settledPosts || 0) + " posts / " + settledPicksCount + " picks (" + wlv + ").", "#10b981");
+            }
             refreshR2Dashboard();
           })
           .catch(function() {
