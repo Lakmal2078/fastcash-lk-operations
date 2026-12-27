@@ -1,5 +1,6 @@
 import type { Env } from "./types";
 import { MONTHLY_TOTAL_BUDGET, currentUtcMonth } from "./oddsCreditManager";
+import { renderPerformanceScorecardPng } from "./scorecardPng";
 import { escapeMarkdown } from "./utils";
 
 export interface PerformanceWindowStats {
@@ -443,6 +444,30 @@ export async function maybePostDailyPerformanceRecap(
   );
 
   try {
+    const pngBytes = await renderPerformanceScorecardPng(report, targetSlDate);
+    const shortCaption = [
+      `📊 *DAILY & MONTHLY PERFORMANCE REPORT* 🏆`,
+      `📅 \`${escapeMarkdown(targetSlDate)}\` (Sri Lanka)`,
+      `🗓️ *30-Day:* ${report.days30.wonPicks}W / ${report.days30.lostPicks}L · *${report.days30.pickWinRatePct.toFixed(1)}%* (${formatSignedPct(report.days30.roiPct)} ROI)`,
+      `⚠️ _18+ පමණි. වගකීමෙන් යුතුව ක්‍රීඩා කරන්න._`,
+    ].join("\n");
+
+    const form = new FormData();
+    form.append("chat_id", String(chatId));
+    form.append("photo", new Blob([pngBytes.buffer as ArrayBuffer], { type: "image/png" }), `scorecard-${targetSlDate}.png`);
+    form.append("caption", shortCaption);
+    form.append("parse_mode", "Markdown");
+
+    const photoResp = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, {
+      method: "POST",
+      body: form,
+    });
+    const photoData = (await photoResp.json()) as { ok?: boolean; description?: string };
+    if (photoResp.ok && photoData?.ok) {
+      return { posted: true, date: targetSlDate };
+    }
+    console.warn("[Tips Performance] sendPhoto failed, falling back to sendMessage:", photoData?.description);
+
     const resp = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
