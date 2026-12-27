@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createBot, executionContextStorage } from "../src/bot";
+import { createBot, executionContextStorage, telegramResilienceTransformer } from "../src/bot";
 import type { Env } from "../src/types";
 import { createD1Database } from "../src/sqlite-d1";
 import { handleApiRequest } from "../src/apiRoutes";
@@ -157,7 +157,7 @@ describe("configured contact buttons", () => {
         entities: [{ type: "bot_command", offset: 0, length: 7 }],
       },
     }));
-    expect(replies.join(" ")).toContain("Support ticket #");
+    expect(replies.join(" ")).toMatch(/Support [Tt]icket #/);
     const denied = await handleApiRequest(new Request("https://worker.test/api/admin/tickets"), env);
     expect(denied?.status).toBe(401);
     const response = await handleApiRequest(new Request("https://worker.test/api/admin/tickets", {
@@ -240,7 +240,7 @@ describe("configured contact buttons", () => {
     const calls: Array<{ method: string; payload: unknown }> = [];
     bot.api.config.use(async (_prev, method, payload) => {
       calls.push({ method, payload });
-      if (method === "editMessageText") throw new Error("Bad Request: message is not modified");
+      if (method === "editMessageText") throw new Error("Bad Request: message can't be edited");
       return { ok: true, result: true } as never;
     });
     await executionContextStorage.run({ env }, () => bot.handleUpdate({
@@ -254,5 +254,93 @@ describe("configured contact buttons", () => {
       },
     }));
     expect(calls.some((c) => c.method === "sendMessage")).toBe(true);
+  });
+
+  it("deduplicates repeated webhook update_id values", async () => {
+    const env = { ...mockEnv, DB: createD1Database(":memory:") };
+    const bot = createBot(env);
+    bot.botInfo = botUser;
+    let sendCount = 0;
+    bot.api.config.use(async (_prev, method) => {
+      if (method === "sendMessage") sendCount += 1;
+      return { ok: true, result: true } as never;
+    });
+    const update = {
+      update_id: 9001,
+      message: {
+        message_id: 1,
+        date: 1700000000,
+        chat: { id: 707006, type: "private" as const, first_name: "DupUser" },
+        from: { id: 707006, is_bot: false, first_name: "DupUser" },
+        text: "/limits",
+        entities: [{ type: "bot_command" as const, offset: 0, length: 7 }],
+      },
+    };
+    await executionContextStorage.run({ env }, () => bot.handleUpdate(update));
+    await executionContextStorage.run({ env }, () => bot.handleUpdate(update));
+    expect(sendCount).toBe(1);
+  });
+
+  it("falls back to plain text on Telegram entity parse errors", async () => {
+    const payloads: Array<Record<string, unknown>> = [];
+    const res = await telegramResilienceTransformer(
+      async (_method, payload) => {
+        const copy = { ...(payload as Record<string, unknown>) };
+        payloads.push(copy);
+        if (copy.parse_mode) {
+          return { ok: false, error_code: 400, description: "Bad Request: can't parse entities" } as never;
+        }
+        return { ok: true, result: { message_id: 1 } } as never;
+      },
+      "sendMessage",
+      { chat_id: 707007, text: "*broken", parse_mode: "Markdown" } as never
+    );
+    expect(res.ok).toBe(true);
+    expect(payloads.length).toBe(2);
+    expect(payloads[0].parse_mode).toBe("Markdown");
+    expect(payloads[1].parse_mode).toBeUndefined();
+  });
+
+  it("supports interactive multi-step /ticket flow in Sinhala", async () => {
+    const env = { ...mockEnv, DB: createD1Database(":memory:") };
+    const bot = createBot(env);
+    bot.botInfo = botUser;
+    const replies: string[] = [];
+    bot.api.config.use(async (_prev, method, payload) => {
+      if (method === "sendMessage") replies.push(String((payload as { text?: string }).text));
+      return { ok: true, result: true } as never;
+    });
+    await executionContextStorage.run({ env }, () => bot.handleUpdate({
+      update_id: 9003,
+      message: {
+        message_id: 3,
+        date: 1700000000,
+        chat: { id: 707008, type: "private", first_name: "TicketUser" },
+        from: { id: 707008, is_bot: false, first_name: "TicketUser" },
+        text: "/ticket",
+        entities: [{ type: "bot_command", offset: 0, length: 7 }],
+      },
+    }));
+    await executionContextStorage.run({ env }, () => bot.handleUpdate({
+      update_id: 9004,
+      message: {
+        message_id: 4,
+        date: 1700000001,
+        chat: { id: 707008, type: "private", first_name: "TicketUser" },
+        from: { id: 707008, is_bot: false, first_name: "TicketUser" },
+        text: "Deposit issue",
+      },
+    }));
+    await executionContextStorage.run({ env }, () => bot.handleUpdate({
+      update_id: 9005,
+      message: {
+        message_id: 5,
+        date: 1700000002,
+        chat: { id: 707008, type: "private", first_name: "TicketUser" },
+        from: { id: 707008, is_bot: false, first_name: "TicketUser" },
+        text: "My deposit #45 is still pending after 30 minutes.",
+      },
+    }));
+    expect(replies.join(" ")).toContain("Support Ticket #1");
   });
 });

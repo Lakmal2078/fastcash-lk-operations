@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import { backupReceiptToR2, R2FileMetadata } from "../r2Storage";
 import { escapeCode, escapeMarkdown, getTransactionLimits, validateTransactionAmount } from "../utils";
 import { BotRuntime, getUserLang } from "./context";
-import { cancelKeyboard, quickAmountKeyboard, showFaqMenu } from "./keyboards";
+import { appendContactButtons, cancelKeyboard, quickAmountKeyboard, showFaqMenu } from "./keyboards";
 import { getMethodDisplayName } from "./payments";
 import type { Transactions } from "./transactions";
 
@@ -572,6 +572,35 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
       }
 
       await handleWithdrawalExecution(ctx, user, state.data, code, lang);
+      return;
+    }
+
+    // Support Ticket Step 1: Subject
+    if (state.state === "ticket_subject" && ctx.message.text) {
+      const subject = ctx.message.text.trim();
+      if (subject.length < 3 || subject.length > 120) {
+        await ctx.reply(dict.ticketInvalidSubject, { reply_markup: cancelKeyboard(lang) });
+        return;
+      }
+      await db.setUserState(env.DB, user.id, "ticket_message", { subject });
+      await ctx.reply(dict.ticketAskMessage, { parse_mode: "Markdown", reply_markup: cancelKeyboard(lang) });
+      return;
+    }
+
+    // Support Ticket Step 2: Message
+    if (state.state === "ticket_message" && ctx.message.text) {
+      const message = ctx.message.text.trim();
+      if (message.length < 5 || message.length > 1500) {
+        await ctx.reply(dict.ticketInvalidMessage, { reply_markup: cancelKeyboard(lang) });
+        return;
+      }
+      const subject = String(state.data?.subject || "General Support");
+      await db.clearUserState(env.DB, user.id);
+      const id = await db.createSupportTicket(env.DB, user.id, subject, "GENERAL", message);
+      const kb = runtime.config.whatsappUrl
+        ? appendContactButtons(new InlineKeyboard().text(dict.btnBack, "back"), lang, runtime.config)
+        : mainMenu(user.id, lang);
+      await ctx.reply(dict.ticketCreated(id), { parse_mode: "Markdown", reply_markup: kb });
       return;
     }
   });

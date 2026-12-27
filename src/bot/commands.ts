@@ -2,7 +2,7 @@ import { InlineKeyboard } from "grammy";
 import * as db from "../db";
 import { t } from "../i18n";
 import { backupReceiptToR2 } from "../r2Storage";
-import { escapeCode } from "../utils";
+import { escapeCode, getTransactionLimits } from "../utils";
 import { BotRuntime, getUserLang } from "./context";
 import { appendContactButtons, cancelKeyboard, confirmDepositKeyboard, paymentMethodKeyboard, showFaqMenu } from "./keyboards";
 import type { TipsViews } from "./tipsViews";
@@ -215,15 +215,38 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
     const user = ctx.from;
     if (!user) return;
     const lang = await getUserLang(env.DB, user.id);
+    const dict = t(lang);
     const contacts = config.whatsappUrl ? { reply_markup: appendContactButtons(new InlineKeyboard(), lang, config) } : {};
     const raw = String(ctx.match || "").trim();
     const [subject, ...messageParts] = raw.split("|");
     if (!subject?.trim() || !messageParts.join("|").trim()) {
-      await ctx.reply("🎫 Ticket format: /ticket Subject | Your message\n\nExample: /ticket Deposit pending | Please check request #123", contacts);
+      await db.setUserState(env.DB, user.id, "ticket_subject", {});
+      const promptKb = config.whatsappUrl
+        ? appendContactButtons(cancelKeyboard(lang), lang, config)
+        : cancelKeyboard(lang);
+      await ctx.reply(dict.ticketAskSubject, {
+        parse_mode: "Markdown",
+        reply_markup: promptKb,
+      });
       return;
     }
     const id = await db.createSupportTicket(env.DB, user.id, subject, "GENERAL", messageParts.join("|"));
-    await ctx.reply(`🎫 Support ticket #${id} created.\nStatus: OPEN\n\nAdmin team will reply here through support.`, contacts);
+    await ctx.reply(dict.ticketCreated(id), { parse_mode: "Markdown", ...contacts });
+  });
+
+  bot.command("limits", async (ctx) => {
+    const user = ctx.from;
+    if (!user) return;
+    await db.clearUserState(env.DB, user.id);
+    const lang = await getUserLang(env.DB, user.id);
+    const dict = t(lang);
+    const { min, max } = getTransactionLimits(env);
+    const kb = new InlineKeyboard()
+      .text(dict.btnDeposit, "deposit")
+      .text(dict.btnWithdraw, "withdraw")
+      .row()
+      .text(dict.btnBack, "back");
+    await ctx.reply(dict.faqAnsLimits(min, max), { parse_mode: "Markdown", reply_markup: kb });
   });
 
   bot.command("safety", async (ctx) => {

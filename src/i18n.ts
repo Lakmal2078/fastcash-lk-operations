@@ -198,6 +198,14 @@ export const translations = {
     genericError:
       `⚠️ *ක්‍රියාවලිය අතරතුර සුළු දෝෂයක් මතු විය*\n\n` +
       `කරුණාකර සුළු මොහොතකින් නැවත උත්සාහ කරන්න හෝ පහත ප්‍රධාන මෙනුවෙන් ඉදිරියට යන්න.`,
+    ticketAskSubject:
+      "🎫 *SUPPORT TICKET නිර්මාණය කිරීම*\n\nකරුණාකර ඔබගේ ගැටළුවේ **මාතෘකාව (Subject)** කෙටියෙන් එවන්න:\n_(උදා: Deposit pending, Account help)_",
+    ticketAskMessage:
+      "📝 දැන් ඔබගේ ගැටළුව පිළිබඳ **සම්පූර්ණ විස්තරය (Message)** එවන්න:",
+    ticketInvalidSubject: "⚠️ කරුණාකර වලංගු කෙටි මාතෘකාවක් (අකුරු 3–120) ඇතුළත් කරන්න.",
+    ticketInvalidMessage: "⚠️ කරුණාකර වලංගු විස්තරයක් (අකුරු 5–1500) ඇතුළත් කරන්න.",
+    ticketCreated: (id: number) =>
+      `🎫 *Support Ticket #${id} සාදන ලදී*\n\nතත්ත්වය: *OPEN*\nඅපගේ Admin කණ්ඩායම ඉක්මනින් මෙම Telegram chat හරහා ඔබට පිළිතුරු දෙනු ඇත.`,
 
     // Automated FAQ Menu
     faqMenuHeader: "🤖 *ස්වයංක්‍රීය සහාය සහ නිතර අසන ප්‍රශ්න (FAQ)*\n\nපාරිභෝගික සහාය කණ්ඩායම අමතන්නේ නැතිව ක්ෂණිකව පිළිතුරු ලබාගැනීමට පහතින් ඔබගේ ප්‍රශ්නය තෝරන්න:",
@@ -398,6 +406,14 @@ export const translations = {
     genericError:
       `⚠️ *An unexpected error occurred*\n\n` +
       `Please try again in a moment or select an option from the main menu below.`,
+    ticketAskSubject:
+      "🎫 *CREATE SUPPORT TICKET*\n\nPlease enter a short **Subject** for your issue:\n_(e.g. Deposit pending, Account help)_",
+    ticketAskMessage:
+      "📝 Now please enter the full **Message / Details** of your issue:",
+    ticketInvalidSubject: "⚠️ Please enter a valid subject (3–120 characters).",
+    ticketInvalidMessage: "⚠️ Please enter a valid message (5–1500 characters).",
+    ticketCreated: (id: number) =>
+      `🎫 *Support Ticket #${id} Created*\n\nStatus: *OPEN*\nOur admin team will reply to you here through Telegram support.`,
 
     // Automated FAQ Menu
     faqMenuHeader: "🤖 *AUTOMATED FAQ & SUPPORT CENTER*\n\nGet instant answers without waiting for a support agent. Please choose your question below:",
@@ -598,6 +614,14 @@ export const translations = {
     genericError:
       `⚠️ *கோரிக்கையைச் செயலாக்குவதில் ஒரு சிறிய பிழை ஏற்பட்டது*\n\n` +
       `தயவுசெய்து மீண்டும் முயற்சிக்கவும் அல்லது முதன்மை மெனுவிலிருந்து தொடரவும்.`,
+    ticketAskSubject:
+      "🎫 *SUPPORT TICKET உருவாக்கம்*\n\nஉங்கள் பிரச்சினையின் **தலைப்பை (Subject)** சுருக்கமாக அனுப்பவும்:\n_(எ.கா: Deposit pending, Account help)_",
+    ticketAskMessage:
+      "📝 இப்போது உங்கள் பிரச்சினையின் **முழு விவரத்தை (Message)** அனுப்பவும்:",
+    ticketInvalidSubject: "⚠️ செல்லுபடியாகும் தலைப்பை (3–120 எழுத்துக்கள்) உள்ளிடவும்.",
+    ticketInvalidMessage: "⚠️ செல்லுபடியாகும் விவரத்தை (5–1500 எழுத்துக்கள்) உள்ளிடவும்.",
+    ticketCreated: (id: number) =>
+      `🎫 *Support Ticket #${id} உருவாக்கப்பட்டது*\n\nநிலை: *OPEN*\nஎங்கள் நிர்வாகக் குழு விரைவில் இந்த Telegram வழியாகப் பதிலளிக்கும்.`,
 
     // Automated FAQ Menu
     faqMenuHeader: "🤖 *தானியங்கி உதவி & அடிக்கடி கேட்கப்படும் கேள்விகள் (FAQ)*\n\nஉதவி மையத்திற்கு காத்திருக்காமல் உடனடி பதில்களைப் பெற கீழேயுள்ள உங்கள் கேள்வியைத் தேர்ந்தெடுக்கவும்:",

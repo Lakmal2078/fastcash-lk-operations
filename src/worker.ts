@@ -14,7 +14,7 @@ import { resolveLandingPath, trustedPublicBaseUrl } from "./pageShell";
 import { handleApiRequest, json } from "./apiRoutes";
 import { getPublicStatus } from "./publicStatus";
 import { handleSeoCrawlerFiles, renderSeoContentPage, resolveSeoGuidePath } from "./seoContentPages";
-import { cleanupExpiredRateLimitBuckets } from "./db";
+import { cleanupExpiredRateLimitBuckets, cleanupOldProcessedUpdates } from "./db";
 import { logEvent, requestId, withRequestId } from "./observability";
 import type { Env, ExecutionContext, ExportedHandler, ScheduledEvent } from "./types";
 
@@ -35,7 +35,7 @@ const publicCommands = [
   { command: "deposit", description: "Start a cash deposit" },
   { command: "confirm_deposit", description: "Confirm a deposit" }, { command: "withdraw", description: "Start a cash withdrawal" },
   { command: "register", description: "Open 1xBet registration" }, { command: "referrals", description: "Open referral dashboard" },
-  { command: "history", description: "View transaction history" }, { command: "dashboard", description: "Open your user dashboard" },
+  { command: "history", description: "View transaction history" }, { command: "limits", description: "View min & max transaction limits" }, { command: "dashboard", description: "Open your user dashboard" },
   { command: "ticket", description: "Create a support ticket" }, { command: "safety", description: "Responsible gaming settings" },
   { command: "id", description: "View your Telegram ID" }, { command: "language", description: "Change language" },
   { command: "help", description: "Open help and support" }, { command: "cancel", description: "Cancel current operation" },
@@ -47,7 +47,7 @@ const sinhalaCommands = [
   { command: "deposit", description: "මුදල් තැන්පතුවක් ආරම්භ කරන්න" },
   { command: "confirm_deposit", description: "තැන්පතුව තහවුරු කරන්න" }, { command: "withdraw", description: "මුදල් ලබාගැනීම ආරම්භ කරන්න" },
   { command: "register", description: "1xBet ලියාපදිංචිය විවෘත කරන්න" }, { command: "referrals", description: "Referral Dashboard විවෘත කරන්න" },
-  { command: "history", description: "ගනුදෙනු ඉතිහාසය බලන්න" }, { command: "dashboard", description: "ඔබේ Dashboard එක බලන්න" },
+  { command: "history", description: "ගනුදෙනු ඉතිහාසය බලන්න" }, { command: "limits", description: "අවම හා උපරිම ගනුදෙනු සීමා බලන්න" }, { command: "dashboard", description: "ඔබේ Dashboard එක බලන්න" },
   { command: "ticket", description: "Support ticket එකක් සාදන්න" }, { command: "safety", description: "වගකීම් සහගත ක්‍රීඩා" },
   { command: "id", description: "ඔබේ Telegram ID බලන්න" }, { command: "language", description: "භාෂාව වෙනස් කරන්න" },
   { command: "help", description: "උදව් සහ Support විවෘත කරන්න" }, { command: "cancel", description: "දැනට ඇති ක්‍රියාව අවලංගු කරන්න" },
@@ -59,7 +59,7 @@ const tamilCommands = [
   { command: "deposit", description: "பண வைப்பு தொடங்கவும்" },
   { command: "confirm_deposit", description: "வைப்பை உறுதிப்படுத்தவும்" }, { command: "withdraw", description: "பணம் பெறும் செயல்முறையை தொடங்கவும்" },
   { command: "register", description: "1xBet பதிவு திறக்கவும்" }, { command: "referrals", description: "Referral Dashboard திறக்கவும்" },
-  { command: "history", description: "பரிவர்த்தனை வரலாற்றைப் பார்க்கவும்" }, { command: "dashboard", description: "உங்கள் Dashboard பார்க்கவும்" },
+  { command: "history", description: "பரிவர்த்தனை வரலாற்றைப் பார்க்கவும்" }, { command: "limits", description: "குறைந்தபட்ச மற்றும் அதிகபட்ச வரம்புகள்" }, { command: "dashboard", description: "உங்கள் Dashboard பார்க்கவும்" },
   { command: "ticket", description: "Support ticket உருவாக்கவும்" }, { command: "safety", description: "பொறுப்பான விளையாட்டு" },
   { command: "id", description: "உங்கள் Telegram ID பார்க்கவும்" }, { command: "language", description: "மொழியை மாற்றவும்" },
   { command: "help", description: "உதவி மற்றும் Support திறக்கவும்" }, { command: "cancel", description: "தற்போதைய செயல்முறையை ரத்து செய்யவும்" },
@@ -374,6 +374,9 @@ export default {
       tasks.push(cleanupExpiredRateLimitBuckets(env.DB)
         .then((deleted) => logEvent({ event: "cron", cron, message: "rate_limit_bucket_cleanup_completed", meta: { deleted } }))
         .catch((err) => logEvent({ event: "cron", level: "error", cron, message: "rate_limit_bucket_cleanup_failed", error: err instanceof Error ? err.message : String(err) })));
+      tasks.push(cleanupOldProcessedUpdates(env.DB, 7)
+        .then((deleted) => logEvent({ event: "cron", cron, message: "processed_updates_cleanup_completed", meta: { deleted } }))
+        .catch((err) => logEvent({ event: "cron", level: "error", cron, message: "processed_updates_cleanup_failed", error: err instanceof Error ? err.message : String(err) })));
     } else {
       logEvent({ event: "cron", level: "warn", cron, message: "unmapped_cron_trigger" });
     }

@@ -9,6 +9,20 @@ import { checkChannelMembership } from "./onboarding";
 export function registerMiddleware(runtime: BotRuntime) {
   const { bot, env, adminIds } = runtime;
 
+  // Deduplicate webhook retries by update_id before running handlers.
+  bot.use(async (ctx, next) => {
+    const updateId = ctx.update?.update_id;
+    if (typeof updateId === "number" && Number.isFinite(updateId)) {
+      try {
+        const claimed = await db.claimTelegramUpdate(env.DB, updateId);
+        if (!claimed) return;
+      } catch (err) {
+        console.warn("[Middleware] update_id deduplication skipped:", err);
+      }
+    }
+    await next();
+  });
+
   // Membership updates are delivered only when the bot is an administrator
   // of the tracked channel and the webhook subscribes to chat_member.
   bot.on("chat_member", async (ctx) => {

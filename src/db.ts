@@ -1239,3 +1239,24 @@ export async function saveTrackedChannelInvite(
     "INSERT INTO tracked_channel_invites (chat_id, invite_link, title, source, campaign) VALUES (?, ?, ?, ?, ?)"
   ).bind(input.chatId, input.inviteLink, input.title, input.source, input.campaign || null).run();
 }
+
+/**
+ * Atomically claims a Telegram update_id. Returns false if already processed.
+ */
+export async function claimTelegramUpdate(database: D1Database, updateId: number): Promise<boolean> {
+  if (!Number.isFinite(updateId)) return true;
+  const res = await database
+    .prepare("INSERT OR IGNORE INTO processed_telegram_updates (update_id) VALUES (?)")
+    .bind(updateId)
+    .run();
+  return Number(res?.meta?.changes ?? 1) > 0;
+}
+
+export async function cleanupOldProcessedUpdates(database: D1Database, maxAgeDays = 7): Promise<number> {
+  const safeDays = Math.max(1, Math.min(Math.floor(maxAgeDays), 90));
+  const res = await database
+    .prepare("DELETE FROM processed_telegram_updates WHERE processed_at < datetime('now', '-' || ? || ' days')")
+    .bind(safeDays)
+    .run();
+  return Number(res?.meta?.changes || 0);
+}

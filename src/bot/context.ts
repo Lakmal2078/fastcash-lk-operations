@@ -44,7 +44,10 @@ export async function replyOrEdit(
     try {
       await ctx.editMessageText(text, options as Parameters<Context["editMessageText"]>[1]);
       return;
-    } catch {}
+    } catch (err: any) {
+      const desc = String(err?.description || err?.message || "").toLowerCase();
+      if (desc.includes("message is not modified")) return;
+    }
   }
   await ctx.reply(text, options);
 }

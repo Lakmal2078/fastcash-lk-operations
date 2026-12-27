@@ -4,7 +4,7 @@ import { Language, t } from "../i18n";
 import { RateLimiter } from "../rateLimit";
 import { escapeCode, escapeMarkdown, getTransactionLimits } from "../utils";
 import { BotRuntime, getUserLang, replyOrEdit } from "./context";
-import { languageKeyboard, showFaqMenu } from "./keyboards";
+import { cancelKeyboard, languageKeyboard, showFaqMenu } from "./keyboards";
 import { renderReferralDashboard } from "./referrals";
 import type { TipsViews } from "./tipsViews";
 import type { Transactions } from "./transactions";
@@ -139,7 +139,8 @@ export function registerCallbacks(runtime: BotRuntime, views: TipsViews, transac
     }
 
     if (data === "support_ticket_help") {
-      await ctx.editMessageText("🎫 *SUPPORT TICKETS*\n\nTo create a ticket, send:\n`/ticket Subject | Your message`\n\nCategories include deposit, withdrawal, account, and safety issues. Every ticket receives a unique ID and status.", { parse_mode: "Markdown", reply_markup: new InlineKeyboard().text("⬅️ Back", "back") });
+      await db.setUserState(env.DB, user.id, "ticket_subject", {});
+      await replyOrEdit(ctx, dict.ticketAskSubject, { parse_mode: "Markdown", reply_markup: cancelKeyboard(lang) }, true);
       return;
     }
 
