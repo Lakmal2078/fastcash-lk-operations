@@ -3,12 +3,12 @@
  * Zero external dependencies — uses built-in Web Streams CompressionStream("deflate").
  *
  * Brand Palette (FASTCASH LK — SPORTS INTELLIGENCE):
- * - Primary Navy:      #101D2C
- * - Secondary Surface: #1D2D40
+ * - Primary Navy:      #050914
+ * - Secondary Surface: #101D2C
  * - Positive Green:    #16A34A
  * - Negative Red:      #DC2626
  * - Pending Amber:     #EAB308
- * - Information Teal:  #5EEAD4
+ * - Information Blue:  #28B5FF
  * - Secondary Text:    #A7B6CA
  * - Primary Text:      #FFFFFF
  */
@@ -26,6 +26,7 @@ const C_GREEN: RGB = BRAND_PALETTE.positiveGreen.rgb;
 const C_RED: RGB = BRAND_PALETTE.negativeRed.rgb;
 const C_AMBER: RGB = BRAND_PALETTE.pendingAmber.rgb;
 const C_TEAL: RGB = BRAND_PALETTE.infoTeal.rgb;
+const C_LIME: RGB = BRAND_PALETTE.brandLime.rgb;
 const C_TEXT_SEC: RGB = BRAND_PALETTE.secondaryText.rgb;
 const C_TEXT_PRI: RGB = BRAND_PALETTE.primaryText.rgb;
 const C_SLATE: RGB = [96, 114, 136];
@@ -418,9 +419,9 @@ export async function renderPerformanceScorecardPng(
   // Solid Primary Navy (#101D2C) with subtle top-to-bottom depth
   for (let y = 0; y < SCORECARD_HEIGHT; y++) {
     const t = y / SCORECARD_HEIGHT;
-    const r = Math.max(10, Math.round(C_NAVY[0] - t * 4));
-    const g = Math.max(18, Math.round(C_NAVY[1] - t * 5));
-    const b = Math.max(28, Math.round(C_NAVY[2] - t * 6));
+    const r = Math.max(0, Math.round(C_NAVY[0] - t * 4));
+    const g = Math.max(0, Math.round(C_NAVY[1] - t * 5));
+    const b = Math.max(0, Math.round(C_NAVY[2] - t * 6));
     for (let x = 0; x < SCORECARD_WIDTH; x++) {
       setPixel(buf, x, y, [r, g, b]);
     }
@@ -430,7 +431,9 @@ export async function renderPerformanceScorecardPng(
   fillRect(buf, 0, 0, SCORECARD_WIDTH, 6, C_TEAL);
 
   // ── 1. HEADER ────────────────────────────────────────────────────────────
-  drawText(buf, "FAST X CASH", 42, 30, 4, C_TEXT_PRI);
+  drawText(buf, "FAST", 42, 30, 4, C_TEAL);
+  drawText(buf, "X", 42 + 5 * 24, 30, 4, C_LIME);
+  drawText(buf, "CASH", 42 + 7 * 24, 30, 4, C_TEAL);
   const brandEndX = 42 + textWidth("FAST X CASH", 4) + 18;
   drawText(buf, "/ SPORTS INTELLIGENCE", brandEndX, 42, 2, C_TEAL);
   drawText(buf, "PERFORMANCE REPORT", 42, 74, 3, C_TEXT_SEC);

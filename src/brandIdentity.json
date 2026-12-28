@@ -1,0 +1,15 @@
+{
+  "name": "Fast X Cash",
+  "colors": {
+    "background": "#050914",
+    "surface": "#101D2C",
+    "surfaceAlt": "#17283B",
+    "blue": "#28B5FF",
+    "lime": "#7CFF2B",
+    "white": "#FFFFFF",
+    "muted": "#A7B6CA",
+    "positive": "#16A34A",
+    "negative": "#DC2626",
+    "pending": "#EAB308"
+  }
+}

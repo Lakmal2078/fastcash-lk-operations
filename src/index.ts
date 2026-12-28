@@ -52,7 +52,13 @@ const localAssetsFetcher = {
     if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
       const buffer = fs.readFileSync(filePath);
       const ext = path.extname(filePath).toLowerCase();
-      const contentType = ext === ".png" ? "image/png" : ext === ".ico" ? "image/x-icon" : ext === ".svg" ? "image/svg+xml" : "application/octet-stream";
+      const contentTypes: Record<string, string> = {
+        ".png": "image/png", ".ico": "image/x-icon", ".svg": "image/svg+xml",
+        ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".json": "application/json; charset=utf-8",
+      };
+      const contentType = url.pathname === "/manifest.json"
+        ? "application/manifest+json; charset=utf-8"
+        : contentTypes[ext] || "application/octet-stream";
       return new Response(buffer, {
         status: 200,
         headers: {
