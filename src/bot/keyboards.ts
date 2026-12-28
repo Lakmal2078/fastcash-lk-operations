@@ -150,28 +150,87 @@ export async function showFaqMenu(runtime: BotRuntime, ctx: Context, lang: Langu
   );
 }
 
+export function cashierSubmenuKeyboard(lang: Language): InlineKeyboard {
+  const dict = t(lang);
+  return new InlineKeyboard()
+    .text(dict.btnDeposit, "deposit")
+    .text(dict.btnWithdraw, "withdraw")
+    .row()
+    .text(dict.btnConfirmDeposit, "confirm_deposit")
+    .text(lang === "en" ? "🔎 Track Request" : lang === "ta" ? "🔎 கோரிக்கை நிலை" : "🔎 තත්ත්වය බලන්න", "track_tx")
+    .row()
+    .text(dict.btnHistory, "history")
+    .text(lang === "en" ? "📏 Limits" : lang === "ta" ? "📏 வரம்புகள்" : "📏 සීමා (Limits)", "faq:limits")
+    .row()
+    .text(dict.btnBack, "back");
+}
+
+export function sportsSubmenuKeyboard(lang: Language): InlineKeyboard {
+  const dict = t(lang);
+  return new InlineKeyboard()
+    .text(dict.btnFreeTips, "view_free_tips")
+    .text("📡 Live Scores", "view_live_scores")
+    .row()
+    .text("💹 Best Odds", "view_best_odds")
+    .text("📈 Win Rate & ROI", "view_tips_performance")
+    .row()
+    .text(dict.btnRegistration, "xbet")
+    .row()
+    .text(dict.btnBack, "back");
+}
+
+export function accountSubmenuKeyboard(lang: Language): InlineKeyboard {
+  const dict = t(lang);
+  return new InlineKeyboard()
+    .text(dict.btnDashboard, "user_dashboard")
+    .text(dict.btnReferral, "referral")
+    .row()
+    .text(dict.btnMyId, "id_info")
+    .text(dict.btnHistory, "history")
+    .row()
+    .text(dict.btnBack, "back");
+}
+
+export function settingsSubmenuKeyboard(lang: Language, env: Env): InlineKeyboard {
+  const dict = t(lang);
+  const base = (env.PUBLIC_BASE_URL || "").trim().replace(/\/$/, "");
+  const kb = new InlineKeyboard()
+    .text(dict.btnLanguage, "choose_lang")
+    .row()
+    .text(lang === "en" ? "🔔 Notifications & Safety" : lang === "ta" ? "🔔 அறிவிப்பு & பாதுகாப்பு" : "🔔 දැනුම්දීම් සහ ආරක්ෂාව", "safety_menu")
+    .row();
+  if (base.startsWith("https://") || base.startsWith("http://")) {
+    kb.url(lang === "en" ? "🔒 Privacy Policy" : lang === "ta" ? "🔒 தனியுரிமைக் கொள்கை" : "🔒 Privacy Policy", `${base}/privacy`).row();
+  } else {
+    kb.text("🔒 Privacy Policy", "settings:privacy").row();
+  }
+  kb.text(lang === "en" ? "📜 Terms & Rules" : lang === "ta" ? "📜 விதிமுறைகள்" : "📜 Terms & Conditions", "settings:terms")
+    .row()
+    .text(dict.btnBack, "back");
+  return kb;
+}
+
 export function createMainMenu(env: Env, adminIds: Set<number>, config: ContactConfig) {
   const mainMenuChannelUrl = normalizeChannelUrl(env.CHANNEL_URL, env.CHANNEL_USERNAME) || "";
   return function mainMenu(userId: number, lang: Language) {
     const dict = t(lang);
-    // Clean, focused main menu — only primary actions
+    const cashierLabel = lang === "en" ? "💳 Cashier Centre" : lang === "ta" ? "💳 பண மையம்" : "💳 Cashier Centre";
+    const sportsLabel = lang === "en" ? "📊 Sports Centre" : lang === "ta" ? "📊 விளையாட்டு மையம்" : "📊 Sports Centre";
+    const accountLabel = lang === "en" ? "👤 My Account" : lang === "ta" ? "👤 என் கணக்கு" : "👤 මගේ ගිණුම";
+    const supportLabel = lang === "en" ? "🎧 Help & Support" : lang === "ta" ? "🎧 உதவி & ஆதரவு" : "🎧 උදව් සහ සහාය";
+    const safetyLabel = lang === "en" ? "🛡️ Safety & Privacy" : lang === "ta" ? "🛡️ பாதுகாப்பு" : "🛡️ ආරක්ෂාව";
+    const settingsLabel = lang === "en" ? "⚙️ Settings" : lang === "ta" ? "⚙️ அமைப்புகள்" : "⚙️ සැකසුම්";
+
+    // Clean category-based Main Menu
     const kb = new InlineKeyboard()
-      .text(dict.btnDeposit, "deposit")
-      .text(dict.btnWithdraw, "withdraw")
+      .text(cashierLabel, "menu_cat:cashier")
+      .text(sportsLabel, "menu_cat:sports")
       .row()
-      .text(dict.btnConfirmDeposit, "confirm_deposit")
-      .text(dict.btnHistory, "history")
+      .text(accountLabel, "menu_cat:account")
+      .text(supportLabel, "support_menu")
       .row()
-      .text(dict.btnFreeTips, "view_free_tips")
-      .text(dict.btnRegistration, "xbet")
-      .row()
-      .text(dict.btnReferral, "referral")
-      .text(dict.btnLanguage, "choose_lang")
-      .row()
-      .text(dict.btnHelp, "help")
-      .row()
-      .text(dict.btnDashboard, "user_dashboard")
-      .text(dict.btnMyId, "id_info");
+      .text(safetyLabel, "safety_menu")
+      .text(settingsLabel, "menu_cat:settings");
 
     if (mainMenuChannelUrl.startsWith("http")) {
       kb.row().url(dict.btnOfficialChannel, mainMenuChannelUrl);

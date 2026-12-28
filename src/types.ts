@@ -70,6 +70,8 @@ export interface Env {
   BOT_MODE?: string;
   BOT_USERNAME?: string;      // Telegram Bot Username (e.g. fast_1xbetcash_bot)
   ADMIN_IDS: string;          // comma-separated Telegram numeric IDs
+  /** Optional JSON map of Telegram admin user IDs to roles ("super_admin" | "operator" | "support"). */
+  ADMIN_ROLES_JSON?: string;
   ADMIN_CHANNEL_ID?: string;  // Admin / Audit log channel (e.g. -100xxx or @channel)
   /** Primary chat/group ID where deposit/withdrawal slip submissions and alerts are forwarded */
   ADMIN_CHAT_ID?: string;

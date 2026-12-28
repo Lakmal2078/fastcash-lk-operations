@@ -1,7 +1,12 @@
 import type { Env } from "./types";
 import { MONTHLY_TOTAL_BUDGET, currentUtcMonth } from "./oddsCreditManager";
 import { renderPerformanceScorecardPng } from "./scorecardPng";
-import { escapeMarkdown } from "./utils";
+import {
+  renderPerformanceFallbackText,
+  renderPerformancePhotoCaption,
+  resolvePublicChannelTarget,
+  sendTelegramHtmlMessage,
+} from "./telegram/templates";
 
 export interface PerformanceWindowStats {
   label: string;
@@ -33,14 +38,64 @@ export interface SportPerformanceItem {
   roiPct: number;
 }
 
+export interface ProfitChartPoint {
+  date: string;
+  cumulativeUnits: number;
+}
+
 export interface DetailedPerformanceReport {
   today: PerformanceWindowStats;
   days7: PerformanceWindowStats;
   days30: PerformanceWindowStats;
+  monthToDate?: PerformanceWindowStats;
   allTime: PerformanceWindowStats;
   bySport: SportPerformanceItem[];
   recentForm: Array<"W" | "L" | "V">;
+  profitSeries?: ProfitChartPoint[];
+  maxDrawdownUnits?: number | null;
   generatedAt: string;
+}
+
+/**
+ * Computes chronological cumulative simulated profit (1u flat stake per decisive settled pick)
+ * and peak-to-trough maximum drawdown from actual settled tip results.
+ * Never fabricates data: returns empty series & null drawdown when < 2 decisive points exist.
+ */
+export function computeChronologicalProfitMetrics(
+  settledRows: Array<{ result?: string | null; odds?: number | null; settled_at?: string | null; created_at?: string | null }>
+): { profitSeries: ProfitChartPoint[]; maxDrawdownUnits: number | null } {
+  const decisive = settledRows.filter((r) => {
+    const res = String(r?.result || "").toUpperCase();
+    return res === "WON" || res === "LOST";
+  });
+
+  if (decisive.length < 2) {
+    return { profitSeries: [], maxDrawdownUnits: null };
+  }
+
+  let cumulative = 0;
+  let peak = 0;
+  let maxDrawdown = 0;
+  const series: ProfitChartPoint[] = [];
+
+  for (const row of decisive) {
+    const res = String(row.result || "").toUpperCase();
+    const rawOdds = Number(row.odds);
+    const delta = res === "WON" ? (Number.isFinite(rawOdds) && rawOdds > 1 ? rawOdds - 1 : 0) : -1;
+    cumulative += delta;
+    if (cumulative > peak) peak = cumulative;
+    const dd = peak - cumulative;
+    if (dd > maxDrawdown) maxDrawdown = dd;
+    series.push({
+      date: String(row.settled_at || row.created_at || ""),
+      cumulativeUnits: round2(cumulative),
+    });
+  }
+
+  return {
+    profitSeries: series,
+    maxDrawdownUnits: round2(maxDrawdown),
+  };
 }
 
 function round1(val: number): number {
@@ -141,8 +196,8 @@ function buildWindowStatsFromRow(
 }
 
 /**
- * Fetches Today, 7D, 30D, and All-Time window stats in a single pass over tip_posts
- * and a single pass over tip_results (cutting D1 row reads by 75% vs 4 separate queries).
+ * Fetches Today, 7D, 30D, Calendar Month-to-Date, and All-Time window stats in a single pass
+ * over tip_posts and tip_results.
  */
 async function queryAllWindowStats(
   env: Partial<Env>,
@@ -151,12 +206,14 @@ async function queryAllWindowStats(
   today: PerformanceWindowStats;
   days7: PerformanceWindowStats;
   days30: PerformanceWindowStats;
+  monthToDate: PerformanceWindowStats;
   allTime: PerformanceWindowStats;
 }> {
   const fallback = {
     today: emptyWindowStats("Today"),
     days7: emptyWindowStats("7D"),
     days30: emptyWindowStats("30D"),
+    monthToDate: emptyWindowStats("Month"),
     allTime: emptyWindowStats("All Time"),
   };
 
@@ -164,16 +221,19 @@ async function queryAllWindowStats(
     return fallback;
   }
 
+  const slMonthPrefix = slDate.slice(0, 7);
+
   try {
     const postTs = "COALESCE(settled_at, posted_at, created_at)";
     const pickTs = "COALESCE(settled_at, created_at)";
+    const slDateExpr = (col: string) => `date(datetime(${col}, '+5 hours', '+30 minutes'))`;
 
     const postQuery = `
       SELECT
-        SUM(CASE WHEN date(datetime(${postTs}, '+5 hours', '+30 minutes')) = ? THEN 1 ELSE 0 END) AS t_total,
-        SUM(CASE WHEN date(datetime(${postTs}, '+5 hours', '+30 minutes')) = ? AND result = 'WON' THEN 1 ELSE 0 END) AS t_won,
-        SUM(CASE WHEN date(datetime(${postTs}, '+5 hours', '+30 minutes')) = ? AND result = 'LOST' THEN 1 ELSE 0 END) AS t_lost,
-        SUM(CASE WHEN date(datetime(${postTs}, '+5 hours', '+30 minutes')) = ? AND result = 'PARTIAL' THEN 1 ELSE 0 END) AS t_partial,
+        SUM(CASE WHEN ${slDateExpr(postTs)} = ? THEN 1 ELSE 0 END) AS t_total,
+        SUM(CASE WHEN ${slDateExpr(postTs)} = ? AND result = 'WON' THEN 1 ELSE 0 END) AS t_won,
+        SUM(CASE WHEN ${slDateExpr(postTs)} = ? AND result = 'LOST' THEN 1 ELSE 0 END) AS t_lost,
+        SUM(CASE WHEN ${slDateExpr(postTs)} = ? AND result = 'PARTIAL' THEN 1 ELSE 0 END) AS t_partial,
 
         SUM(CASE WHEN ${postTs} >= datetime('now', '-7 days') THEN 1 ELSE 0 END) AS d7_total,
         SUM(CASE WHEN ${postTs} >= datetime('now', '-7 days') AND result = 'WON' THEN 1 ELSE 0 END) AS d7_won,
@@ -185,6 +245,11 @@ async function queryAllWindowStats(
         SUM(CASE WHEN ${postTs} >= datetime('now', '-30 days') AND result = 'LOST' THEN 1 ELSE 0 END) AS d30_lost,
         SUM(CASE WHEN ${postTs} >= datetime('now', '-30 days') AND result = 'PARTIAL' THEN 1 ELSE 0 END) AS d30_partial,
 
+        SUM(CASE WHEN substr(${slDateExpr(postTs)}, 1, 7) = ? THEN 1 ELSE 0 END) AS mtd_total,
+        SUM(CASE WHEN substr(${slDateExpr(postTs)}, 1, 7) = ? AND result = 'WON' THEN 1 ELSE 0 END) AS mtd_won,
+        SUM(CASE WHEN substr(${slDateExpr(postTs)}, 1, 7) = ? AND result = 'LOST' THEN 1 ELSE 0 END) AS mtd_lost,
+        SUM(CASE WHEN substr(${slDateExpr(postTs)}, 1, 7) = ? AND result = 'PARTIAL' THEN 1 ELSE 0 END) AS mtd_partial,
+
         COUNT(*) AS all_total,
         SUM(CASE WHEN result = 'WON' THEN 1 ELSE 0 END) AS all_won,
         SUM(CASE WHEN result = 'LOST' THEN 1 ELSE 0 END) AS all_lost,
@@ -195,53 +260,73 @@ async function queryAllWindowStats(
         AND COALESCE(market, '') <> 'fallback'
     `;
 
+    const netUnitExpr = `CASE WHEN result = 'WON' AND odds > 1 THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END`;
+
     const pickQuery = `
       SELECT
-        SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS t_picks,
-        SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result = 'WON' THEN 1 ELSE 0 END) AS t_won_picks,
-        SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result = 'LOST' THEN 1 ELSE 0 END) AS t_lost_picks,
-        SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result = 'VOID' THEN 1 ELSE 0 END) AS t_void_picks,
-        SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result = 'PENDING' THEN 1 ELSE 0 END) AS t_pending_picks,
-        COALESCE(SUM(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? THEN (CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END) ELSE 0 END), 0) AS t_net_units,
-        AVG(CASE WHEN date(datetime(${pickTs}, '+5 hours', '+30 minutes')) = ? AND result IN ('WON', 'LOST') AND odds > 0 THEN odds END) AS t_avg_odds,
+        SUM(CASE WHEN ${slDateExpr(pickTs)} = ? AND result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS t_picks,
+        SUM(CASE WHEN ${slDateExpr(pickTs)} = ? AND result = 'WON' THEN 1 ELSE 0 END) AS t_won_picks,
+        SUM(CASE WHEN ${slDateExpr(pickTs)} = ? AND result = 'LOST' THEN 1 ELSE 0 END) AS t_lost_picks,
+        SUM(CASE WHEN ${slDateExpr(pickTs)} = ? AND result = 'VOID' THEN 1 ELSE 0 END) AS t_void_picks,
+        SUM(CASE WHEN ${slDateExpr(pickTs)} = ? AND result = 'PENDING' THEN 1 ELSE 0 END) AS t_pending_picks,
+        COALESCE(SUM(CASE WHEN ${slDateExpr(pickTs)} = ? THEN (${netUnitExpr}) ELSE 0 END), 0) AS t_net_units,
+        AVG(CASE WHEN ${slDateExpr(pickTs)} = ? AND result IN ('WON', 'LOST') AND odds > 1 THEN odds END) AS t_avg_odds,
 
         SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS d7_picks,
         SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result = 'WON' THEN 1 ELSE 0 END) AS d7_won_picks,
         SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result = 'LOST' THEN 1 ELSE 0 END) AS d7_lost_picks,
         SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result = 'VOID' THEN 1 ELSE 0 END) AS d7_void_picks,
         SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result = 'PENDING' THEN 1 ELSE 0 END) AS d7_pending_picks,
-        COALESCE(SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') THEN (CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END) ELSE 0 END), 0) AS d7_net_units,
-        AVG(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result IN ('WON', 'LOST') AND odds > 0 THEN odds END) AS d7_avg_odds,
+        COALESCE(SUM(CASE WHEN ${pickTs} >= datetime('now', '-7 days') THEN (${netUnitExpr}) ELSE 0 END), 0) AS d7_net_units,
+        AVG(CASE WHEN ${pickTs} >= datetime('now', '-7 days') AND result IN ('WON', 'LOST') AND odds > 1 THEN odds END) AS d7_avg_odds,
 
         SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS d30_picks,
         SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result = 'WON' THEN 1 ELSE 0 END) AS d30_won_picks,
         SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result = 'LOST' THEN 1 ELSE 0 END) AS d30_lost_picks,
         SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result = 'VOID' THEN 1 ELSE 0 END) AS d30_void_picks,
         SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result = 'PENDING' THEN 1 ELSE 0 END) AS d30_pending_picks,
-        COALESCE(SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') THEN (CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END) ELSE 0 END), 0) AS d30_net_units,
-        AVG(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result IN ('WON', 'LOST') AND odds > 0 THEN odds END) AS d30_avg_odds,
+        COALESCE(SUM(CASE WHEN ${pickTs} >= datetime('now', '-30 days') THEN (${netUnitExpr}) ELSE 0 END), 0) AS d30_net_units,
+        AVG(CASE WHEN ${pickTs} >= datetime('now', '-30 days') AND result IN ('WON', 'LOST') AND odds > 1 THEN odds END) AS d30_avg_odds,
+
+        SUM(CASE WHEN substr(${slDateExpr(pickTs)}, 1, 7) = ? AND result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS mtd_picks,
+        SUM(CASE WHEN substr(${slDateExpr(pickTs)}, 1, 7) = ? AND result = 'WON' THEN 1 ELSE 0 END) AS mtd_won_picks,
+        SUM(CASE WHEN substr(${slDateExpr(pickTs)}, 1, 7) = ? AND result = 'LOST' THEN 1 ELSE 0 END) AS mtd_lost_picks,
+        SUM(CASE WHEN substr(${slDateExpr(pickTs)}, 1, 7) = ? AND result = 'VOID' THEN 1 ELSE 0 END) AS mtd_void_picks,
+        SUM(CASE WHEN substr(${slDateExpr(pickTs)}, 1, 7) = ? AND result = 'PENDING' THEN 1 ELSE 0 END) AS mtd_pending_picks,
+        COALESCE(SUM(CASE WHEN substr(${slDateExpr(pickTs)}, 1, 7) = ? THEN (${netUnitExpr}) ELSE 0 END), 0) AS mtd_net_units,
+        AVG(CASE WHEN substr(${slDateExpr(pickTs)}, 1, 7) = ? AND result IN ('WON', 'LOST') AND odds > 1 THEN odds END) AS mtd_avg_odds,
 
         SUM(CASE WHEN result IN ('WON', 'LOST', 'VOID') THEN 1 ELSE 0 END) AS all_picks,
         SUM(CASE WHEN result = 'WON' THEN 1 ELSE 0 END) AS all_won_picks,
         SUM(CASE WHEN result = 'LOST' THEN 1 ELSE 0 END) AS all_lost_picks,
         SUM(CASE WHEN result = 'VOID' THEN 1 ELSE 0 END) AS all_void_picks,
         SUM(CASE WHEN result = 'PENDING' THEN 1 ELSE 0 END) AS all_pending_picks,
-        COALESCE(SUM(CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END), 0) AS all_net_units,
-        AVG(CASE WHEN result IN ('WON', 'LOST') AND odds > 0 THEN odds END) AS all_avg_odds
+        COALESCE(SUM(${netUnitExpr}), 0) AS all_net_units,
+        AVG(CASE WHEN result IN ('WON', 'LOST') AND odds > 1 THEN odds END) AS all_avg_odds
       FROM tip_results
     `;
 
     const [postRow, pickRow] = await Promise.all([
-      env.DB.prepare(postQuery).bind(slDate, slDate, slDate, slDate).first<Record<string, unknown>>(),
-      env.DB.prepare(pickQuery).bind(slDate, slDate, slDate, slDate, slDate, slDate, slDate).first<Record<string, unknown>>(),
+      env.DB.prepare(postQuery).bind(
+        slDate, slDate, slDate, slDate,
+        slMonthPrefix, slMonthPrefix, slMonthPrefix, slMonthPrefix
+      ).first<Record<string, unknown>>(),
+      env.DB.prepare(pickQuery).bind(
+        slDate, slDate, slDate, slDate, slDate, slDate, slDate,
+        slMonthPrefix, slMonthPrefix, slMonthPrefix, slMonthPrefix, slMonthPrefix, slMonthPrefix, slMonthPrefix
+      ).first<Record<string, unknown>>(),
     ]);
 
-    return {
-      today: buildWindowStatsFromRow("Today", postRow, pickRow, "t"),
-      days7: buildWindowStatsFromRow("7D", postRow, pickRow, "d7"),
-      days30: buildWindowStatsFromRow("30D", postRow, pickRow, "d30"),
-      allTime: buildWindowStatsFromRow("All Time", postRow, pickRow, "all"),
-    };
+    const today = buildWindowStatsFromRow("Today", postRow, pickRow, "t");
+    const days7 = buildWindowStatsFromRow("7D", postRow, pickRow, "d7");
+    const days30 = buildWindowStatsFromRow("30D", postRow, pickRow, "d30");
+    const hasMtd = pickRow && ("mtd_picks" in pickRow || "mtd_won_picks" in pickRow);
+    const monthToDate = hasMtd
+      ? buildWindowStatsFromRow("Month", postRow, pickRow, "mtd")
+      : { ...days30, label: "Month" };
+    const allTime = buildWindowStatsFromRow("All Time", postRow, pickRow, "all");
+
+    return { today, days7, days30, monthToDate, allTime };
   } catch (err) {
     console.warn("[TipsPerformance] Consolidated window query failed:", err instanceof Error ? err.message : err);
     return fallback;
@@ -259,9 +344,12 @@ export async function getDetailedPerformanceReport(
     today: emptyWindowStats("Today"),
     days7: emptyWindowStats("7D"),
     days30: emptyWindowStats("30D"),
+    monthToDate: emptyWindowStats("Month"),
     allTime: emptyWindowStats("All Time"),
     bySport: [],
     recentForm: [],
+    profitSeries: [],
+    maxDrawdownUnits: null,
     generatedAt,
   };
 
@@ -269,10 +357,12 @@ export async function getDetailedPerformanceReport(
     return empty;
   }
 
-  const { today, days7, days30, allTime } = await queryAllWindowStats(env, slDate);
+  const { today, days7, days30, monthToDate, allTime } = await queryAllWindowStats(env, slDate);
 
   let bySport: SportPerformanceItem[] = [];
   let recentForm: Array<"W" | "L" | "V"> = [];
+  let profitSeries: ProfitChartPoint[] = [];
+  let maxDrawdownUnits: number | null = null;
 
   try {
     const sportRows = (await env.DB.prepare(`
@@ -283,7 +373,7 @@ export async function getDetailedPerformanceReport(
         SUM(CASE WHEN result = 'WON' THEN 1 ELSE 0 END) AS won_picks,
         SUM(CASE WHEN result = 'LOST' THEN 1 ELSE 0 END) AS lost_picks,
         SUM(CASE WHEN result = 'VOID' THEN 1 ELSE 0 END) AS void_picks,
-        COALESCE(SUM(CASE WHEN result = 'WON' THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END), 0) AS net_units
+        COALESCE(SUM(CASE WHEN result = 'WON' AND odds > 1 THEN odds - 1 WHEN result = 'LOST' THEN -1 ELSE 0 END), 0) AS net_units
       FROM tip_results
       WHERE result IN ('WON', 'LOST', 'VOID')
         AND COALESCE(settled_at, created_at) >= datetime('now', '-30 days')
@@ -336,21 +426,33 @@ export async function getDetailedPerformanceReport(
       .filter((x): x is "W" | "L" | "V" => x !== null);
   } catch {}
 
+  try {
+    const chronoRows = (await env.DB.prepare(`
+      SELECT result, odds, settled_at, created_at
+      FROM tip_results
+      WHERE result IN ('WON', 'LOST')
+        AND COALESCE(settled_at, created_at) >= datetime('now', '-90 days')
+      ORDER BY COALESCE(settled_at, created_at) ASC, id ASC
+      LIMIT 250
+    `).all<{ result?: string; odds?: number; settled_at?: string; created_at?: string }>()).results || [];
+
+    const chrono = computeChronologicalProfitMetrics(chronoRows);
+    profitSeries = chrono.profitSeries;
+    maxDrawdownUnits = chrono.maxDrawdownUnits;
+  } catch {}
+
   return {
     today,
     days7,
     days30,
+    monthToDate,
     allTime,
     bySport,
     recentForm,
+    profitSeries,
+    maxDrawdownUnits,
     generatedAt,
   };
-}
-
-function resolveChannelTarget(env: Partial<Env>): string {
-  const raw = (env.TIPS_CHANNEL_ID || env.CHANNEL_USERNAME || "").trim();
-  if (!raw) return "";
-  return raw.startsWith("@") ? raw : raw.replace(/^id:\s*/i, "").trim();
 }
 
 /**
@@ -364,7 +466,7 @@ export async function maybePostDailyPerformanceRecap(
   if (!env.DB || typeof env.DB.prepare !== "function") {
     return { posted: false, reason: "no_db" };
   }
-  const chatId = resolveChannelTarget(env);
+  const chatId = resolvePublicChannelTarget(env);
   if (!env.BOT_TOKEN || !chatId) {
     return { posted: false, reason: "no_channel" };
   }
@@ -400,92 +502,51 @@ export async function maybePostDailyPerformanceRecap(
   }
 
   const report = await getDetailedPerformanceReport(env, { todaySlDate: targetSlDate });
-  if (report.today.picks === 0 && report.days7.picks === 0) {
+  if (report.today.picks === 0 && report.days7.picks === 0 && report.days30.picks === 0) {
     return { posted: false, reason: "no_settled_picks", date: targetSlDate };
   }
 
-  const formatSignedUnits = (u: number) => `${u >= 0 ? "+" : ""}${u.toFixed(2)}u`;
-  const formatSignedPct = (p: number) => `${p >= 0 ? "+" : ""}${p.toFixed(1)}%`;
-
-  const lines = [
-    "📊 *DAILY & MONTHLY PERFORMANCE REPORT* 🏆",
-    `📅 *දිනය (Date):* \`${escapeMarkdown(targetSlDate)}\` (Sri Lanka)`,
-    "━━━━━━━━━━━━━━━━━━━━━━━━━",
-  ];
-
-  if (report.today.picks > 0) {
-    lines.push(
-      `📌 *අද දින සාරාංශය (Today's Picks):*`,
-      `✅ Won: *${report.today.wonPicks}* · ❌ Lost: *${report.today.lostPicks}* · ⚪ Void: *${report.today.voidPicks}*`,
-      `🎯 Pick Win Rate: *${report.today.pickWinRatePct.toFixed(1)}%* · 💰 Net: *${formatSignedUnits(report.today.netUnits)}* (${formatSignedPct(report.today.roiPct)} ROI)`
-    );
-  } else {
-    lines.push("📌 *අද දින සාරාංශය (Today):* තවමත් තීරණය කළ picks නොමැත (Pending / No results).");
-  }
-
-  lines.push(
-    "",
-    `📈 *පසුගිය දින 7 (7-Day Rolling):*`,
-    `• Picks: *${report.days7.wonPicks}W / ${report.days7.lostPicks}L* (${report.days7.voidPicks}V) · Win Rate: *${report.days7.pickWinRatePct.toFixed(1)}%*`,
-    `• Net Profit: *${formatSignedUnits(report.days7.netUnits)}* · ROI: *${formatSignedPct(report.days7.roiPct)}*`,
-    "",
-    `🗓️ *මාසික සාරාංශය (30-Day Tracker):*`,
-    `• Picks: *${report.days30.wonPicks}W / ${report.days30.lostPicks}L* (${report.days30.voidPicks}V) · Win Rate: *${report.days30.pickWinRatePct.toFixed(1)}%*`,
-    `• Net Profit: *${formatSignedUnits(report.days30.netUnits)}* · ROI: *${formatSignedPct(report.days30.roiPct)}*`
-  );
-
-  if (report.recentForm.length > 0) {
-    const formIcons = report.recentForm.slice(0, 8).map((f) => (f === "W" ? "✅" : f === "L" ? "❌" : "⚪")).join(" ");
-    lines.push("", `🔥 *Recent Form:* ${formIcons}`);
-  }
-
-  lines.push(
-    "━━━━━━━━━━━━━━━━━━━━━━━━━",
-    "ℹ️ _1u flat-stake simulation per pick. Past performance is not a guarantee of future results._",
-    "⚠️ _18+ පමණි. වගකීමෙන් යුතුව ක්‍රීඩා කරන්න._"
-  );
+  const templateInput = {
+    reportDate: targetSlDate,
+    today: report.today,
+    days7: report.days7,
+    days30: report.days30,
+    monthToDate: report.monthToDate,
+    recentForm: report.recentForm,
+    maxDrawdownUnits: report.maxDrawdownUnits ?? null,
+  };
 
   try {
-    const pngBytes = await renderPerformanceScorecardPng(report, targetSlDate);
-    const shortCaption = [
-      `📊 *DAILY & MONTHLY PERFORMANCE REPORT* 🏆`,
-      `📅 \`${escapeMarkdown(targetSlDate)}\` (Sri Lanka)`,
-      `🗓️ *30-Day:* ${report.days30.wonPicks}W / ${report.days30.lostPicks}L · *${report.days30.pickWinRatePct.toFixed(1)}%* (${formatSignedPct(report.days30.roiPct)} ROI)`,
-      `⚠️ _18+ පමණි. වගකීමෙන් යුතුව ක්‍රීඩා කරන්න._`,
-    ].join("\n");
+    try {
+      const pngBytes = await renderPerformanceScorecardPng(report, targetSlDate);
+      const photoCaption = renderPerformancePhotoCaption(templateInput);
 
-    const form = new FormData();
-    form.append("chat_id", String(chatId));
-    form.append("photo", new Blob([pngBytes.buffer as ArrayBuffer], { type: "image/png" }), `scorecard-${targetSlDate}.png`);
-    form.append("caption", shortCaption);
-    form.append("parse_mode", "Markdown");
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+      form.append("photo", new Blob([pngBytes.buffer as ArrayBuffer], { type: "image/png" }), `scorecard-${targetSlDate}.png`);
+      form.append("caption", photoCaption);
+      form.append("parse_mode", "HTML");
 
-    const photoResp = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, {
-      method: "POST",
-      body: form,
-    });
-    const photoData = (await photoResp.json()) as { ok?: boolean; description?: string };
-    if (photoResp.ok && photoData?.ok) {
-      return { posted: true, date: targetSlDate };
+      const photoResp = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, {
+        method: "POST",
+        body: form,
+      });
+      const photoData = (await photoResp.json().catch(() => ({ ok: false }))) as { ok?: boolean; description?: string };
+      if (photoResp.ok && photoData?.ok) {
+        return { posted: true, date: targetSlDate };
+      }
+      console.warn("[Tips Performance] sendPhoto failed, falling back to sendMessage:", photoData?.description);
+    } catch (pngErr) {
+      console.warn("[Tips Performance] PNG rendering/photo upload failed, falling back to sendMessage:", pngErr instanceof Error ? pngErr.message : pngErr);
     }
-    console.warn("[Tips Performance] sendPhoto failed, falling back to sendMessage:", photoData?.description);
 
-    const resp = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: lines.join("\n"),
-        parse_mode: "Markdown",
-        disable_web_page_preview: true,
-      }),
-    });
-    const data = (await resp.json()) as { ok?: boolean; description?: string };
-    if (!resp.ok || !data?.ok) {
+    const fallbackHtml = renderPerformanceFallbackText(templateInput);
+    const sendRes = await sendTelegramHtmlMessage(env.BOT_TOKEN, chatId, fallbackHtml);
+    if (!sendRes.ok) {
       await env.DB.prepare(
         `UPDATE odds_credit_guard_state SET daily_recap_date = NULL WHERE month_utc = ? AND daily_recap_date = ?`
       ).bind(monthUtc, targetSlDate).run().catch(() => {});
-      return { posted: false, reason: data?.description || `HTTP ${resp.status}`, date: targetSlDate };
+      return { posted: false, reason: sendRes.description || "send_failed", date: targetSlDate };
     }
     return { posted: true, date: targetSlDate };
   } catch (err) {

@@ -1,5 +1,6 @@
 import { webhookCallback } from "grammy";
 import { createBot, executionContextStorage } from "./bot";
+import { processPendingBroadcastChunks, processPendingNotifications } from "./bot/broadcastSystem";
 import { logBotError } from "./logger";
 import { cleanupOldR2Logs } from "./logCleanup";
 import { runScheduledTip, runOddsApiHealthCheck, runControlledOddsRefresh, TIPS_CRONS } from "./tips";
@@ -55,7 +56,7 @@ const publicCommands = [
   { command: "deposit", description: "Start a cash deposit" },
   { command: "confirm_deposit", description: "Confirm a deposit" }, { command: "withdraw", description: "Start a cash withdrawal" },
   { command: "register", description: "Open 1xBet registration" }, { command: "referrals", description: "Open referral dashboard" },
-  { command: "history", description: "View transaction history" }, { command: "limits", description: "View min & max transaction limits" }, { command: "dashboard", description: "Open your user dashboard" },
+  { command: "history", description: "View transaction history" }, { command: "track", description: "Track a deposit or withdrawal request" }, { command: "limits", description: "View min & max transaction limits" }, { command: "dashboard", description: "Open your user dashboard" },
   { command: "ticket", description: "Create a support ticket" }, { command: "safety", description: "Responsible gaming settings" },
   { command: "id", description: "View your Telegram ID" }, { command: "language", description: "Change language" },
   { command: "help", description: "Open help and support" }, { command: "cancel", description: "Cancel current operation" },
@@ -67,7 +68,7 @@ const sinhalaCommands = [
   { command: "deposit", description: "මුදල් තැන්පතුවක් ආරම්භ කරන්න" },
   { command: "confirm_deposit", description: "තැන්පතුව තහවුරු කරන්න" }, { command: "withdraw", description: "මුදල් ලබාගැනීම ආරම්භ කරන්න" },
   { command: "register", description: "1xBet ලියාපදිංචිය විවෘත කරන්න" }, { command: "referrals", description: "Referral Dashboard විවෘත කරන්න" },
-  { command: "history", description: "ගනුදෙනු ඉතිහාසය බලන්න" }, { command: "limits", description: "අවම හා උපරිම ගනුදෙනු සීමා බලන්න" }, { command: "dashboard", description: "ඔබේ Dashboard එක බලන්න" },
+  { command: "history", description: "ගනුදෙනු ඉතිහාසය බලන්න" }, { command: "track", description: "ගනුදෙනු තත්ත්වය පරීක්ෂා කරන්න" }, { command: "limits", description: "අවම හා උපරිම ගනුදෙනු සීමා බලන්න" }, { command: "dashboard", description: "ඔබේ Dashboard එක බලන්න" },
   { command: "ticket", description: "Support ticket එකක් සාදන්න" }, { command: "safety", description: "වගකීම් සහගත ක්‍රීඩා" },
   { command: "id", description: "ඔබේ Telegram ID බලන්න" }, { command: "language", description: "භාෂාව වෙනස් කරන්න" },
   { command: "help", description: "උදව් සහ Support විවෘත කරන්න" }, { command: "cancel", description: "දැනට ඇති ක්‍රියාව අවලංගු කරන්න" },
@@ -79,7 +80,7 @@ const tamilCommands = [
   { command: "deposit", description: "பண வைப்பு தொடங்கவும்" },
   { command: "confirm_deposit", description: "வைப்பை உறுதிப்படுத்தவும்" }, { command: "withdraw", description: "பணம் பெறும் செயல்முறையை தொடங்கவும்" },
   { command: "register", description: "1xBet பதிவு திறக்கவும்" }, { command: "referrals", description: "Referral Dashboard திறக்கவும்" },
-  { command: "history", description: "பரிவர்த்தனை வரலாற்றைப் பார்க்கவும்" }, { command: "limits", description: "குறைந்தபட்ச மற்றும் அதிகபட்ச வரம்புகள்" }, { command: "dashboard", description: "உங்கள் Dashboard பார்க்கவும்" },
+  { command: "history", description: "பரிவர்த்தனை வரலாற்றைப் பார்க்கவும்" }, { command: "track", description: "பரிவர்த்தனை நிலையைக் கண்காணிக்கவும்" }, { command: "limits", description: "குறைந்தபட்ச மற்றும் அதிகபட்ச வரம்புகள்" }, { command: "dashboard", description: "உங்கள் Dashboard பார்க்கவும்" },
   { command: "ticket", description: "Support ticket உருவாக்கவும்" }, { command: "safety", description: "பொறுப்பான விளையாட்டு" },
   { command: "id", description: "உங்கள் Telegram ID பார்க்கவும்" }, { command: "language", description: "மொழியை மாற்றவும்" },
   { command: "help", description: "உதவி மற்றும் Support திறக்கவும்" }, { command: "cancel", description: "தற்போதைய செயல்முறையை ரத்து செய்யவும்" },
@@ -378,12 +379,28 @@ export default {
         .catch((err) => logEvent({ event: "cron", level: "error", cron, message: "free_tip_failed", error: err instanceof Error ? err.message : String(err) })));
     } else if (cron === WORKER_CRONS.MAINTENANCE) {
       const minute = new Date(event.scheduledTime).getUTCMinutes();
-      // Run Odds API score settlement once per hour (:37) with a 95-minute kickoff maturity gate
-      // so live matches aren't polled every 5 minutes and free-plan credits aren't burned.
+
+      // Every 5 minutes (:00, :05, ..., :55): durably drain queued broadcasts & failed user notifications
+      if (minute % 5 === 0) {
+        tasks.push(
+          processPendingBroadcastChunks(env, { maxDeliveries: 20 })
+            .catch((err) => logEvent({ event: "cron", level: "warn", cron, message: "broadcast_chunk_warning", error: err instanceof Error ? err.message : String(err) }))
+        );
+        tasks.push(
+          processPendingNotifications(env, 15)
+            .catch((err) => logEvent({ event: "cron", level: "warn", cron, message: "notification_retry_warning", error: err instanceof Error ? err.message : String(err) }))
+        );
+      }
+
+      // Run hourly :37 jobs INDEPENDENTLY so a failure in settlement never skips
+      // live scores, daily performance recap, or controlled odds refresh.
       if (minute === 37) {
         tasks.push(
-          settlePendingTips(env, { minMatchAgeMinutes: 95, maxMatchAgeHours: 76 })
-            .then(async (summary) => {
+          (async () => {
+            let fetchedSports = new Set<string>();
+            try {
+              const summary = await settlePendingTips(env, { minMatchAgeMinutes: 95, maxMatchAgeHours: 76 });
+              fetchedSports = new Set(summary.fetchedSports || []);
               logEvent({
                 event: "cron",
                 cron,
@@ -402,17 +419,22 @@ export default {
                 await upsertLiveScoreEvents(env, summary.fetchedScoreEvents)
                   .catch((err) => logEvent({ event: "cron", level: "warn", cron, message: "live_scores_cache_upsert_warning", error: err instanceof Error ? err.message : String(err) }));
               }
-              await updateLiveScoresForActiveTips(env, new Set(summary.fetchedSports || []))
+            } catch (err) {
+              logEvent({ event: "cron", level: "error", cron, message: "tips_settlement_failed", error: err instanceof Error ? err.message : String(err) });
+            }
+
+            await Promise.allSettled([
+              updateLiveScoresForActiveTips(env, fetchedSports)
                 .then((res) => logEvent({ event: "cron", cron, message: "hourly_live_scores_completed", meta: { trackedMatches: res.trackedMatches, sportsFetched: res.sportsFetched, channelNotifications: res.channelNotifications } }))
-                .catch((err) => logEvent({ event: "cron", level: "warn", cron, message: "hourly_live_scores_warning", error: err instanceof Error ? err.message : String(err) }));
-              await maybePostDailyPerformanceRecap(env)
+                .catch((err) => logEvent({ event: "cron", level: "warn", cron, message: "hourly_live_scores_warning", error: err instanceof Error ? err.message : String(err) })),
+              maybePostDailyPerformanceRecap(env)
                 .then((recap) => { if (recap.posted) logEvent({ event: "cron", cron, message: "daily_performance_recap_posted", meta: { date: recap.date ?? null } }); })
-                .catch((err) => logEvent({ event: "cron", level: "warn", cron, message: "daily_performance_recap_warning", error: err instanceof Error ? err.message : String(err) }));
-              await runControlledOddsRefresh(env)
+                .catch((err) => logEvent({ event: "cron", level: "warn", cron, message: "daily_performance_recap_warning", error: err instanceof Error ? err.message : String(err) })),
+              runControlledOddsRefresh(env)
                 .then((ref) => { if (ref.refreshed) logEvent({ event: "cron", cron, message: "controlled_odds_refresh_completed", meta: { snapshotsSaved: ref.snapshotsSaved ?? 0, alertsSent: ref.alertsSent ?? 0 } }); })
-                .catch((err) => logEvent({ event: "cron", level: "warn", cron, message: "controlled_odds_refresh_warning", error: err instanceof Error ? err.message : String(err) }));
-            })
-            .catch((err) => logEvent({ event: "cron", level: "error", cron, message: "tips_settlement_failed", error: err instanceof Error ? err.message : String(err) }))
+                .catch((err) => logEvent({ event: "cron", level: "warn", cron, message: "controlled_odds_refresh_warning", error: err instanceof Error ? err.message : String(err) })),
+            ]);
+          })()
         );
       }
 

@@ -119,7 +119,8 @@ describe("Tips Enhancements & Cross-Slot Deduplication", () => {
       "https://reffpa.com/test",
       "https://t.me/test_tips",
       "https://bot.example.com",
-      42
+      42,
+      { includeAccumulator: true }
     );
 
     expect(kb.inline_keyboard.length).toBe(4); // 2 matches + 1 accumulator + 1 official channel

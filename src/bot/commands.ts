@@ -5,7 +5,9 @@ import { backupReceiptToR2 } from "../r2Storage";
 import { escapeCode, getTransactionLimits } from "../utils";
 import { BotRuntime, getUserLang } from "./context";
 import { appendContactButtons, cancelKeyboard, confirmDepositKeyboard, paymentMethodKeyboard, showFaqMenu } from "./keyboards";
+import { renderSafetyAndNotificationsPanel } from "./safetyPanel";
 import type { TipsViews } from "./tipsViews";
+import { renderTransactionTracker } from "./tracker";
 import type { Transactions } from "./transactions";
 
 export function registerCommands(runtime: BotRuntime, views: TipsViews, transactions: Transactions) {
@@ -66,8 +68,16 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
     if (!user) return;
     await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
+    const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id).catch(() => ({ restricted: false }));
+    if (restricted.restricted) {
+      await ctx.reply(
+        "🛡️ Deposits are currently paused on your account due to your responsible-gaming setting. Withdrawals and Support remain fully available.",
+        { reply_markup: mainMenu(user.id, lang) }
+      );
+      return;
+    }
     const dict = t(lang);
-    await ctx.reply(dict.selectDepositMethod, {
+    await ctx.reply(`STEP 1 OF 5 — METHOD\n\n${dict.selectDepositMethod}`, {
       parse_mode: "Markdown",
       reply_markup: paymentMethodKeyboard("pay_dep", lang),
     });
@@ -79,6 +89,14 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
     if (!user) return;
     await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
+    const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id).catch(() => ({ restricted: false }));
+    if (restricted.restricted) {
+      await ctx.reply(
+        "🛡️ Deposits are currently paused on your account due to your responsible-gaming setting.",
+        { reply_markup: mainMenu(user.id, lang) }
+      );
+      return;
+    }
     const dict = t(lang);
 
     // If user uploaded a screenshot photo with the command as caption
@@ -231,13 +249,25 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
       return;
     }
     const id = await db.createSupportTicket(env.DB, user.id, subject, "GENERAL", messageParts.join("|"));
+    if (id > 0) {
+      await db.addSupportTicketMessage(env.DB, id, "USER", user.id, messageParts.join("|")).catch(() => {});
+    }
     await ctx.reply(dict.ticketCreated(id), { parse_mode: "Markdown", ...contacts });
+  });
+
+  // ========== /track command (Real DB-verified transaction tracker) ==========
+  bot.command("track", async (ctx) => {
+    const user = ctx.from;
+    if (!user) return;
+    const lang = await getUserLang(env.DB, user.id);
+    const raw = String(ctx.match || "").trim().replace(/^#/, "");
+    const parsedId = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : null;
+    await renderTransactionTracker(ctx, user.id, lang, parsedId, false);
   });
 
   bot.command("limits", async (ctx) => {
     const user = ctx.from;
     if (!user) return;
-    await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
     const dict = t(lang);
     const { min, max } = getTransactionLimits(env);
@@ -253,12 +283,7 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
     const user = ctx.from;
     if (!user) return;
     const lang = await getUserLang(env.DB, user.id);
-    await db.upsertSafetyPreferences(env.DB, user.id, { ageConfirmed: true });
-    const text = lang === "en"
-      ? "🛡️ *RESPONSIBLE GAMING*\n\n18+ only. Bet only what you can afford to lose. No outcome is guaranteed. Set personal limits, take breaks, and contact support if betting stops being fun. Use /ticket for a self-exclusion request."
-      : lang === "ta"
-      ? "🛡️ *பொறுப்பான விளையாட்டு*\n\n18+ மட்டும். இழக்க முடியும் அளவுக்கு மட்டும் பயன்படுத்துங்கள். எந்த முடிவும் உறுதி இல்லை. வரம்புகளை அமைத்து இடைவெளி எடுக்கவும். Self-exclusion க்கு /ticket பயன்படுத்தவும்."
-      : "🛡️ *වගකීම් සහගත ක්‍රීඩා*\n\n18+ පමණි. ඔබට අහිමි විය හැකි මුදල පමණක් භාවිතා කරන්න. කිසිදු ප්‍රතිඵලයක් සහතික නොවේ. ඔබේ සීමා තබා විවේක ගන්න. Self-exclusion ඉල්ලීමකට /ticket භාවිතා කරන්න.";
-    await ctx.reply(text, { parse_mode: "Markdown", reply_markup: mainMenu(user.id, lang) });
+    // Viewing /safety NEVER auto-confirms age; user must explicitly confirm via button
+    await renderSafetyAndNotificationsPanel(ctx, user.id, lang, false);
   });
 }

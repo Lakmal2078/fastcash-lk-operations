@@ -2,25 +2,45 @@ import { InlineKeyboard } from "grammy";
 import * as db from "../db";
 import { t } from "../i18n";
 import { DEFAULT_TIPS_BLOCK_MESSAGE, RateLimiter } from "../rateLimit";
+import {
+  checkChannelAccess,
+  FORCE_JOIN_COMMANDS,
+  isPrivateChatContext,
+  READ_ONLY_COMMANDS,
+} from "./accessControl";
 import { BotRuntime, executionContextStorage, getUserLang } from "./context";
 import { appendContactButtons } from "./keyboards";
-import { checkChannelMembership } from "./onboarding";
 
 export function registerMiddleware(runtime: BotRuntime) {
   const { bot, env, adminIds } = runtime;
 
-  // Deduplicate webhook retries by update_id before running handlers.
+  // Recoverable webhook update deduplication:
+  // Claims PROCESSING before handler execution, marks COMPLETED on success,
+  // and marks FAILED on uncaught errors so Telegram HTTP 500 retries can safely reprocess.
   bot.use(async (ctx, next) => {
     const updateId = ctx.update?.update_id;
+    let claimedUpdate = false;
     if (typeof updateId === "number" && Number.isFinite(updateId)) {
       try {
         const claimed = await db.claimTelegramUpdate(env.DB, updateId);
         if (!claimed) return;
+        claimedUpdate = true;
       } catch (err) {
         console.warn("[Middleware] update_id deduplication skipped:", err);
       }
     }
-    await next();
+    try {
+      await next();
+      if (claimedUpdate && typeof updateId === "number") {
+        await db.completeTelegramUpdate(env.DB, updateId);
+      }
+    } catch (err) {
+      if (claimedUpdate && typeof updateId === "number") {
+        const msg = err instanceof Error ? err.message : String(err);
+        await db.failTelegramUpdate(env.DB, updateId, msg);
+      }
+      throw err;
+    }
   });
 
   // Membership updates are delivered only when the bot is an administrator
@@ -158,23 +178,31 @@ export function registerMiddleware(runtime: BotRuntime) {
             ...otherEntities,
           ];
 
-          // Clear any active multi-step input form state so commands are not intercepted by form listeners
+          // Preserve active form drafts for read-only commands; clear only on mutating/reset commands
           if (ctx.from) {
-            try {
-              await db.clearUserState(env.DB, ctx.from.id);
-            } catch (err) {
-              console.warn("[Middleware] Warning clearing user state:", err);
+            const gatedCmd = normalizedCommand.slice(1);
+            const privateOnlyCommands = new Set([
+              "deposit", "withdraw", "confirm_deposit", "confirm", "ticket", "track",
+              "safety", "dashboard", "account", "history", "transactions", "admin", "panel", "stats", "auditlog",
+            ]);
+            if (privateOnlyCommands.has(gatedCmd) && !isPrivateChatContext(ctx)) {
+              await ctx.reply("🔒 Please use this command in a private chat with the bot.");
+              return;
             }
 
-            // Enforce channel membership on core content/action commands (not just /start)
-            const gatedCmd = normalizedCommand.slice(1);
-            const forceJoinCommands = new Set([
-              "tips", "freetips", "scores", "livescores", "odds", "bestodds",
-              "roi", "results", "deposit", "withdraw", "confirm_deposit", "confirm",
-            ]);
-            if (forceJoinCommands.has(gatedCmd) && !adminIds.has(ctx.from.id)) {
-              const check = await checkChannelMembership(bot, ctx.env.CHANNEL_USERNAME, ctx.from.id);
-              if (!check.isMember) {
+            if (!READ_ONLY_COMMANDS.has(gatedCmd)) {
+              try {
+                await db.clearUserState(env.DB, ctx.from.id);
+              } catch (err) {
+                console.warn("[Middleware] Warning clearing user state:", err);
+              }
+            }
+
+            // Enforce channel membership ONLY on optional sports content commands
+            // (never blocking withdrawals, support tickets, safety/self-exclusion, privacy, or tracking)
+            if (FORCE_JOIN_COMMANDS.has(gatedCmd) && !adminIds.has(ctx.from.id)) {
+              const check = await checkChannelAccess(bot, ctx.env.CHANNEL_USERNAME, ctx.from.id);
+              if (check.status === "non_member") {
                 const lang = await getUserLang(ctx.env.DB, ctx.from.id);
                 const dict = t(lang);
                 const channelLink = ctx.env.CHANNEL_URL || "https://t.me/fast_xbet_official_tips";

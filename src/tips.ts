@@ -4,6 +4,18 @@ import { fetchOddsApiJson, hasOddsApiKeys } from "./oddsKeys";
 import { processOddsIntelligence } from "./bestOdds";
 import { canMakeOddsRequest, OddsCreditBudgetError, type CreditBucket } from "./oddsCreditManager";
 import { escapeMarkdown } from "./utils";
+import {
+  buildDailyPicksKeyboard,
+  buildMarketScanKeyboard,
+  classifyScanFailureReason,
+  formatIndexBadge,
+  renderDailyMatchPicks,
+  renderMarketScanComplete,
+  resolveBotPerformanceUrl,
+  resolvePublicChannelTarget,
+  sendTelegramHtmlMessage,
+  type MarketScanStatus,
+} from "./telegram/templates";
 
 const ODDS_API_BASE = "https://api.the-odds-api.com/v4";
 export const TIPS_CRONS = {
@@ -68,11 +80,26 @@ export interface TipCandidate {
   sportGroup: string;
   emoji: string;
 }
-export interface PostedTipSummary { eventId: string; sportKey: string; sportTitle: string; homeTeam: string; awayTeam: string; commenceTime: string; selection: string; market: string; odds: number; bookmakerCount: number; marketProbability: number; }
+export interface PostedTipSummary {
+  eventId: string;
+  sportKey: string;
+  sportTitle: string;
+  homeTeam: string;
+  awayTeam: string;
+  commenceTime: string;
+  selection: string;
+  market: string;
+  odds: number;
+  bookmakerCount: number;
+  marketProbability: number;
+  valueScore?: number;
+  recordedAt?: string;
+}
 export interface FallbackTipStats {
   scannedMatches: number;
   passedMatches: number;
   sportsScanned?: number;
+  status?: MarketScanStatus;
 }
 
 function csv(value: string | undefined, fallback: string): string[] { return (value || fallback).split(",").map((item) => item.trim()).filter(Boolean); }
@@ -872,127 +899,87 @@ async function fetchCandidates(env: Env): Promise<{ candidates: TipCandidate[]; 
   };
 }
 
-function cleanSportTitle(title: string): string {
-  if (!title) return "Sports";
-  return title
-    .replace(/^English\s+/i, "")
-    .replace(/^UEFA\s+/i, "")
-    .replace(/^Mixed\s+Martial\s+Arts\s+-\s*/i, "")
-    .replace(/^UFC\s+-\s*/i, "UFC ")
-    .replace(/^Ice\s+Hockey\s+-\s*/i, "")
-    .replace(/\s+Tour$/i, "")
-    .trim();
+function toPostedSummary(candidate: TipCandidate, recordedAt?: string): PostedTipSummary {
+  const odds = candidate.bestPrice ?? candidate.averageOdds ?? 0;
+  const consensusProbability = candidate.consensusProbability ?? candidate.impliedProbability ?? 0;
+  const valueScore = candidate.valueScore ?? (consensusProbability > 0 && odds > 1 ? consensusProbability * odds - 1 : undefined);
+  return {
+    eventId: candidate.event.id,
+    sportKey: candidate.event.sport_key,
+    sportTitle: candidate.event.sport_title,
+    homeTeam: candidate.event.home_team,
+    awayTeam: candidate.event.away_team,
+    commenceTime: candidate.event.commence_time,
+    selection: candidate.selection,
+    market: candidate.market,
+    odds,
+    bookmakerCount: candidate.bookmakerCount,
+    marketProbability: consensusProbability,
+    ...(typeof valueScore === "number" && Number.isFinite(valueScore) ? { valueScore: Math.round(valueScore * 10000) / 10000 } : {}),
+    ...(recordedAt ? { recordedAt } : {}),
+  };
 }
 
-function formatKickoff(iso: string): string {
-  try {
-    const d = new Date(iso);
-    const parts = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Colombo",
-      day: "2-digit",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).formatToParts(d);
-    const get = (type: string) => parts.find((p) => p.type === type)?.value || "";
-    return `${get("day")} ${get("month")} • ${get("hour")}:${get("minute")} (SL)`;
-  } catch {
-    return iso;
-  }
+export interface FormatTipMessageOptions {
+  date?: Date | string;
+  recordedAt?: Date | string;
+  hasAffiliateButtons?: boolean;
 }
 
-function toPostedSummary(candidate: TipCandidate): PostedTipSummary { return { eventId: candidate.event.id, sportKey: candidate.event.sport_key, sportTitle: candidate.event.sport_title, homeTeam: candidate.event.home_team, awayTeam: candidate.event.away_team, commenceTime: candidate.event.commence_time, selection: candidate.selection, market: candidate.market, odds: candidate.bestPrice ?? candidate.averageOdds ?? 0, bookmakerCount: candidate.bookmakerCount, marketProbability: candidate.consensusProbability ?? candidate.impliedProbability ?? 0 }; }
-
-export function formatTipMessage(candidates: TipCandidate[], slot: string, joinUrl?: string): string {
-  const numberBadges = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣"];
-  const totalMultiplier = candidates.reduce((acc, c) => acc * (c.bestPrice ?? c.averageOdds ?? 0), 1);
-
-  const header = [
-    "🇱🇰 *FREE TIPS — SRI LANKA* 🎯",
-    `⏰ *වේලාව (Time):* ${escapeMarkdown(slot)} (Sri Lanka)`,
-    `🔥 *අද දින හොඳම Tips ${candidates.length}ක් (Top Daily Picks)*`,
-    "━━━━━━━━━━━━━━━━━━━━━━━━━",
-  ].join("\n");
-
-  const matchBlocks = candidates.map((candidate, index) => {
-    const badge = numberBadges[index] || `[${index + 1}]`;
-    const sportName = cleanSportTitle(candidate.event.sport_title);
-    const bestPrice = candidate.bestPrice ?? candidate.averageOdds ?? 0;
-    const consensusProbability = candidate.consensusProbability ?? candidate.impliedProbability ?? 0;
-    const valueScore = candidate.valueScore ?? (consensusProbability * bestPrice - 1);
-    const probPercent = (consensusProbability * 100).toFixed(1);
-    const marketKey = (candidate.market || "h2h").toLowerCase();
-    const marketTag = marketKey === "h2h" || marketKey === "1x2" ? "1X2" : marketKey.includes("over") || marketKey.includes("under") || marketKey === "totals" ? "O/U" : candidate.market.toUpperCase();
-    const pickLabel = marketTag === "1X2"
-      ? (/draw/i.test(candidate.selection) ? "Draw" : `${candidate.selection} Win`)
-      : candidate.selection;
-    const confLevel = candidate.confidence ?? confidenceFor(consensusProbability, valueScore);
-    const stars = confidenceStars(confLevel);
-
-    return [
-      `${badge} ${candidate.emoji} *${escapeMarkdown(sportName)}*`,
-      `*${escapeMarkdown(candidate.event.home_team)}*  vs  *${escapeMarkdown(candidate.event.away_team)}*`,
-      `🕒 ${escapeMarkdown(formatKickoff(candidate.event.commence_time))}`,
-      `🏷 *${escapeMarkdown(marketTag)}* · ${escapeMarkdown(pickLabel)} · *${bestPrice.toFixed(2)}*`,
-      `📈 Consensus ${probPercent}% · 💎 Value +${(valueScore * 100).toFixed(1)}% · 🏪 ${candidate.bookmakerCount} books`,
-      `🎯 Confidence: ${stars} *${confLevel}*`,
-    ].join("\n");
+export function formatTipMessage(
+  candidates: TipCandidate[],
+  slot: string,
+  joinUrl?: string,
+  options?: FormatTipMessageOptions
+): string {
+  return renderDailyMatchPicks({
+    picks: candidates.map((candidate) => ({
+      eventId: candidate.event.id,
+      sportKey: candidate.event.sport_key,
+      sportTitle: candidate.event.sport_title,
+      homeTeam: candidate.event.home_team,
+      awayTeam: candidate.event.away_team,
+      commenceTime: candidate.event.commence_time,
+      market: candidate.market,
+      selection: candidate.selection,
+      bestOdds: candidate.bestPrice ?? candidate.averageOdds ?? null,
+      consensusProbability: candidate.consensusProbability ?? candidate.impliedProbability ?? null,
+      expectedValue: candidate.valueScore ?? null,
+      bookmakerCount: candidate.bookmakerCount,
+      emoji: candidate.emoji,
+    })),
+    slot,
+    date: options?.date,
+    recordedAt: options?.recordedAt,
+    joinUrl,
+    hasAffiliateButtons: options?.hasAffiliateButtons,
   });
-
-  const matchesContent = matchBlocks.join("\n\n─────────────────────────\n\n");
-
-  const footer = [
-    "━━━━━━━━━━━━━━━━━━━━━━━━━",
-    `💰 *සමස්ත Multiplier Odds (Accumulator):* *~${totalMultiplier.toFixed(2)}*`,
-    "🕒 _Odds පලකල මොහොතේ අගයන් වේ (Odds subject to live market changes)._",
-    "⚡ _Accumulator (Acca) bets අධික අවදානම් සහිතයි (High Risk). Single bets නිර්දේශ කරමු._",
-    "ℹ️ _Picks use no-vig median market consensus and positive expected value. This is an estimate, not a guarantee._",
-    "⚠️ _18+ පමණි. වගකීමෙන් යුතුව ක්‍රීඩා කරන්න. Never stake money you cannot afford to lose._",
-  ].join("\n");
-
-  const parts = [header, matchesContent, footer];
-
-  if (joinUrl) {
-    parts.push(`📣 [👉 අපගේ නිල Channel එකට එක්වන්න (Join Channel)](${joinUrl})`);
-  }
-
-  return parts.join("\n\n");
 }
 
 export const formatTipMessageMarkdown = formatTipMessage;
 
+export interface FormatFallbackTipOptions {
+  date?: Date | string;
+  now?: Date;
+  status?: MarketScanStatus;
+}
+
 export function formatFallbackTip(
   slot: string,
   joinUrl?: string,
-  stats?: Partial<FallbackTipStats>
+  stats?: Partial<FallbackTipStats>,
+  options?: FormatFallbackTipOptions
 ): string {
-  const scanned = stats?.scannedMatches ?? 0;
-  const passed = stats?.passedMatches ?? 0;
-  const sports = stats?.sportsScanned;
-
-  const lines = [
-    "🇱🇰 *FREE TIPS UPDATE (ශ්‍රී ලංකා)* 🎯",
-    `⏰ *වේලාව (Time):* ${escapeMarkdown(slot)} (Sri Lanka)`,
-    "━━━━━━━━━━━━━━━━━━━━━━━━━",
-    "ℹ️ *මෙම slot එක සඳහා ප්‍රමාණවත් ප්‍රමිතියෙන් යුතු තරඟ වාර්තා වී නොමැත.*",
-    "",
-    "📊 *පෙරහන් සාරාංශය (Scan Summary):*",
-    `• 🔍 පරීක්ෂා කළ තරඟ (Matches Scanned): *${scanned}*`,
-    `• 🎯 පෙරහන සමත් වූ තරඟ (Passed Filter): *${passed}*`,
-    sports ? `• 🌐 පරීක්ෂා කළ ක්‍රීඩා (Sports Feeds): *${sports}*` : null,
-    "• 🛡️ විශ්ලේෂණය (Analysis): *No-Vig Consensus & Real Expected Value*",
-    "",
-    "✅ *අපගේ ප්‍රතිපත්තිය:* අප කිසිවිටකත් අඩු විශ්වාසනීයත්වයකින් යුතු හෝ බොරු tips පළ නොකරයි.",
-    "📢 ඊළඟ scheduled tips update එක නියමිත වේලාවට පළ වනු ඇත.",
-    "━━━━━━━━━━━━━━━━━━━━━━━━━",
-    "⚠️ _18+ පමණි. වගකීමෙන් යුතුව ක්‍රීඩා කරන්න._",
-  ].filter((line): line is string => line !== null);
-
-  if (joinUrl) {
-    lines.push("", `📣 [👉 අපගේ Channel එකට එක්වන්න](${joinUrl})`);
-  }
-  return lines.join("\n");
+  return renderMarketScanComplete({
+    slot,
+    date: options?.date,
+    now: options?.now,
+    scannedMatches: stats?.scannedMatches ?? 0,
+    sportsChecked: stats?.sportsScanned ?? 0,
+    qualifiedPicks: stats?.passedMatches ?? 0,
+    status: options?.status ?? stats?.status ?? "NO_QUALIFYING_PICKS",
+    joinUrl,
+  });
 }
 
 export interface TelegramInlineKeyboardButton {
@@ -1034,15 +1021,41 @@ export function buildMatchBetLink(baseUrl: string | undefined, candidate: TipCan
 }
 
 export function formatMatchButtonLabel(candidate: TipCandidate, index: number): string {
-  const numberBadges = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣"];
-  const badge = numberBadges[index] || `[${index + 1}]`;
+  const badge = formatIndexBadge(index);
   const home = candidate.event.home_team.trim();
   const away = candidate.event.away_team.trim();
   let match = `${home} vs ${away}`;
-  if (match.length > 48) {
-    match = match.slice(0, 47).trim() + "…";
+  if (match.length > 36) {
+    match = match.slice(0, 35).trim() + "…";
   }
-  return `${badge} ${candidate.emoji} Bet: ${match}`;
+  return `${badge} · ${candidate.emoji} ${match} (Affiliate)`;
+}
+
+/**
+ * Builds an accumulator affiliate or tracking URL for consumers that explicitly use accumulator links.
+ */
+export function buildAccumulatorBetLink(
+  candidates: TipCandidate[],
+  xbetLink?: string,
+  trackingBaseUrl?: string,
+  tipPostId?: number
+): string {
+  if (candidates.length < 2) return "";
+  const totalMultiplier = candidates.reduce((acc, c) => acc * (c.bestPrice ?? c.averageOdds ?? 1), 1);
+  const useTracking = isUsableTrackingHost(trackingBaseUrl) && Boolean(tipPostId);
+  if (useTracking && trackingBaseUrl && tipPostId) {
+    return `${trackingBaseUrl.replace(/\/$/, "")}/go/tip/${tipPostId}?type=accumulator`;
+  }
+  const raw = xbetLink?.trim() || DEFAULT_XBET_LINK;
+  if (!raw) return "";
+  try {
+    const u = new URL(raw);
+    u.searchParams.set("bet_type", "accumulator");
+    u.searchParams.set("multiplier", totalMultiplier.toFixed(2));
+    return u.toString();
+  } catch {
+    return raw;
+  }
 }
 
 /**
@@ -1098,93 +1111,90 @@ export function normalizeChannelUrl(url?: string, username?: string): string | u
   return undefined;
 }
 
+export interface BuildTipsKeyboardOptions {
+  includeAccumulator?: boolean;
+  performanceUrl?: string;
+}
+
 export function buildTipsInlineKeyboard(
   candidates: TipCandidate[],
   xbetLink?: string,
   joinUrl?: string,
   trackingBaseUrl?: string,
-  tipPostId?: number
+  tipPostId?: number,
+  options?: BuildTipsKeyboardOptions
 ): TelegramInlineKeyboardMarkup {
-  const rows: TelegramInlineKeyboardButton[][] = [];
   const useTracking = isUsableTrackingHost(trackingBaseUrl) && Boolean(tipPostId);
 
-  // Individual match buttons linking directly to 1xBet or tracking endpoint
-  candidates.forEach((candidate, index) => {
-    const text = formatMatchButtonLabel(candidate, index);
-    let url: string;
-    if (useTracking && trackingBaseUrl && tipPostId) {
-      url = `${trackingBaseUrl.replace(/\/$/, "")}/go/tip/${tipPostId}?event=${encodeURIComponent(candidate.event.id)}&pick=${encodeURIComponent(candidate.selection)}`;
-    } else {
-      url = buildMatchBetLink(xbetLink, candidate);
-    }
-    if (url) rows.push([{ text, url }]);
-  });
+  const matchButtons = candidates
+    .map((candidate, index) => {
+      const label = formatMatchButtonLabel(candidate, index);
+      const url =
+        useTracking && trackingBaseUrl && tipPostId
+          ? `${trackingBaseUrl.replace(/\/$/, "")}/go/tip/${tipPostId}?event=${encodeURIComponent(candidate.event.id)}&pick=${encodeURIComponent(candidate.selection)}`
+          : buildMatchBetLink(xbetLink, candidate);
+      return url ? { label, url } : null;
+    })
+    .filter((entry): entry is { label: string; url: string } => entry !== null);
 
-  // Accumulator / Multiplier button if there are 2 or more candidates
-  if (candidates.length > 1) {
-    const totalMultiplier = candidates.reduce((acc, c) => acc * (c.bestPrice ?? c.averageOdds ?? 0), 1);
-    const raw = xbetLink?.trim() || DEFAULT_XBET_LINK;
-    let accumUrl: string;
-    if (useTracking && trackingBaseUrl && tipPostId) {
-      accumUrl = `${trackingBaseUrl.replace(/\/$/, "")}/go/tip/${tipPostId}?type=accumulator`;
-    } else {
-      try {
-        const u = new URL(raw);
-        u.searchParams.set("bet_type", "accumulator");
-        u.searchParams.set("multiplier", totalMultiplier.toFixed(2));
-        accumUrl = u.toString();
-      } catch {
-        accumUrl = raw;
-      }
-    }
+  let accumulatorButton: { label: string; url: string } | null = null;
+  if (options?.includeAccumulator && candidates.length > 1) {
+    const accumUrl = buildAccumulatorBetLink(candidates, xbetLink, trackingBaseUrl, tipPostId);
     if (accumUrl) {
-      rows.push([
-        {
-          text: `⚡ Bet Accumulator (~${totalMultiplier.toFixed(2)}) on 1xBet`,
-          url: accumUrl,
-        },
-      ]);
+      const totalMultiplier = candidates.reduce((acc, c) => acc * (c.bestPrice ?? c.averageOdds ?? 1), 1);
+      accumulatorButton = {
+        label: `⚡ Accumulator (~${totalMultiplier.toFixed(2)}) (Affiliate)`,
+        url: accumUrl,
+      };
     }
   }
 
-  // Official Channel button if joinUrl is provided
   const cleanJoinUrl = normalizeChannelUrl(joinUrl);
-  if (cleanJoinUrl && cleanJoinUrl.startsWith("http")) {
-    rows.push([
-      {
-        text: "📣 Join Official Channel",
-        url: cleanJoinUrl,
-      },
-    ]);
-  }
-
-  return { inline_keyboard: rows };
+  const built = buildDailyPicksKeyboard({
+    matchButtons,
+    accumulatorButton,
+    performanceUrl: options?.performanceUrl,
+    channelUrl: cleanJoinUrl,
+  });
+  return {
+    inline_keyboard: built.inline_keyboard as TelegramInlineKeyboardButton[][],
+  };
 }
 
 export function buildFallbackInlineKeyboard(
-  xbetLink?: string,
-  joinUrl?: string
+  _xbetLink?: string,
+  joinUrl?: string,
+  options?: { performanceUrl?: string }
 ): TelegramInlineKeyboardMarkup {
-  const rows: TelegramInlineKeyboardButton[][] = [];
-  const raw = xbetLink?.trim() || DEFAULT_XBET_LINK;
-  if (raw) rows.push([{ text: "🎲 Go to 1xBet", url: raw }]);
-
   const cleanJoinUrl = normalizeChannelUrl(joinUrl);
-  if (cleanJoinUrl && cleanJoinUrl.startsWith("http")) {
-    rows.push([{ text: "📣 Join Official Channel", url: cleanJoinUrl }]);
-  }
-
-  return { inline_keyboard: rows };
+  const built = buildMarketScanKeyboard({
+    performanceUrl: options?.performanceUrl,
+    channelUrl: cleanJoinUrl,
+  });
+  return {
+    inline_keyboard: built.inline_keyboard as TelegramInlineKeyboardButton[][],
+  };
 }
 
 async function postTelegramMessage(
   env: Env,
   message: string,
-  parseMode: "HTML" | "Markdown" = "Markdown",
+  parseMode: "HTML" | "Markdown" = "HTML",
   replyMarkup?: TelegramInlineKeyboardMarkup
 ): Promise<number | null> {
-  const rawChatId = (env.TIPS_CHANNEL_ID || env.CHANNEL_USERNAME || "").trim();
-  const chatId = rawChatId.startsWith("@") ? rawChatId : rawChatId.replace(/^id:\s*/i, "").trim();
+  const chatId = resolvePublicChannelTarget(env);
+  if (!chatId) {
+    throw new Error("Public Telegram channel target is not configured or conflicts with ADMIN_CHANNEL_ID");
+  }
+
+  if (parseMode === "HTML") {
+    const res = await sendTelegramHtmlMessage(env.BOT_TOKEN, chatId, message, replyMarkup);
+    if (!res.ok) {
+      throw new Error(`Telegram send failed: ${res.description || "unknown error"}`);
+    }
+    return res.messageId;
+  }
+
   const payload: Record<string, unknown> = {
     chat_id: chatId,
     text: message,
@@ -1286,11 +1296,12 @@ async function markTipPosted(
   candidates: TipCandidate[],
   telegramMessageId: number | null,
   leaseToken: string,
-  fallbackReason?: string | null
+  fallbackReason?: string | null,
+  recordedAt?: string
 ): Promise<void> {
   const first = candidates[0];
   const isFallback = candidates.length === 0;
-  const payload = JSON.stringify(candidates.map(toPostedSummary));
+  const payload = JSON.stringify(candidates.map((c) => toPostedSummary(c, recordedAt)));
 
   const result = await env.DB.prepare(`
     UPDATE tip_posts
@@ -1437,8 +1448,10 @@ export async function runScheduledTip(
     normalizeChannelUrl(env.TIPS_CHANNEL_URL) ||
     undefined;
   const xbetLink = env.XBET_LINK || DEFAULT_XBET_LINK;
+  const performanceUrl = resolveBotPerformanceUrl(env);
   // CHANNEL_URL is a Telegram channel URL and must never be passed as a tracking base
-  const trackingBase = undefined;
+  const trackingBase = isUsableTrackingHost(env.PUBLIC_BASE_URL) ? env.PUBLIC_BASE_URL : undefined;
+  const recordedAtIso = new Date().toISOString();
 
   try {
     let message: string;
@@ -1452,28 +1465,43 @@ export async function runScheduledTip(
       candidates = fetched.candidates;
       fallbackStats = fetched.stats;
       await recordOddsApiDataResult(env, fetched.stats.scannedMatches);
-      if (candidates.length === 0) throw new Error("No qualifying candidates were found");
-      message = formatTipMessage(candidates, slot, joinUrl);
-      keyboard = buildTipsInlineKeyboard(candidates, xbetLink, joinUrl, trackingBase, claim.id);
+
+      if (candidates.length === 0) {
+        fallbackReason = "No qualifying candidates were found";
+        message = formatFallbackTip(slot, joinUrl, {
+          ...fallbackStats,
+          status: "NO_QUALIFYING_PICKS",
+        });
+        keyboard = buildFallbackInlineKeyboard(undefined, joinUrl, { performanceUrl });
+      } else {
+        keyboard = buildTipsInlineKeyboard(candidates, xbetLink, joinUrl, trackingBase, claim.id, {
+          includeAccumulator: false,
+          performanceUrl,
+        });
+        const hasAffiliateButtons = Boolean(xbetLink.trim() || trackingBase);
+        message = formatTipMessage(candidates, slot, joinUrl, {
+          recordedAt: recordedAtIso,
+          hasAffiliateButtons,
+        });
+      }
     } catch (fetchError) {
       const fetchMsg = fetchError instanceof Error ? fetchError.message : String(fetchError);
       fallbackReason = fetchMsg;
+      const scanStatus = classifyScanFailureReason(fetchMsg);
       await recordOddsApiDataResult(env, 0).catch((monitorError) =>
         console.warn("[Odds API Monitor] Could not persist empty/failed feed result:", monitorError)
       );
       console.warn(`[Tips] fetchCandidates failed for ${scheduledKey}:`, fetchMsg);
-      if (!fetchMsg.includes("No qualifying candidates were found")) {
-        await sendAdminAlert(
-          env,
-          `⚠️ *[TIPS FEED ALERT]*\n⏰ *Slot:* ${slot} Sri Lanka\n⚠️ *Reason:* ${escapeMarkdown(fetchMsg.slice(0, 300))}\n\n_Posted fallback notice to channel. Check ODDS\\_API\\_KEY / ODDS\\_API\\_KEY\\_2 credits if quota reached._`
-        ).catch(() => {});
-      }
-      message = formatFallbackTip(slot, joinUrl, fallbackStats);
-      keyboard = buildFallbackInlineKeyboard(xbetLink, joinUrl);
+      await sendAdminAlert(
+        env,
+        `⚠️ *[TIPS FEED ALERT]*\n⏰ *Slot:* ${slot} Sri Lanka\n⚠️ *Reason:* ${escapeMarkdown(fetchMsg.slice(0, 300))}\n\n_Posted service status notice to channel. Check ODDS\\_API\\_KEY / ODDS\\_API\\_KEY\\_2 credits if quota reached._`
+      ).catch(() => {});
+      message = formatFallbackTip(slot, joinUrl, fallbackStats, { status: scanStatus });
+      keyboard = buildFallbackInlineKeyboard(undefined, joinUrl, { performanceUrl });
     }
 
-    const telegramMessageId = await postTelegramMessage(env, message, "Markdown", keyboard);
-    await markTipPosted(env, claim.id, candidates, telegramMessageId, claim.leaseToken, fallbackReason);
+    const telegramMessageId = await postTelegramMessage(env, message, "HTML", keyboard);
+    await markTipPosted(env, claim.id, candidates, telegramMessageId, claim.leaseToken, fallbackReason, recordedAtIso);
 
     console.log(
       `[Tips] Posted ${candidates.length} tip(s) with match buttons for ${scheduledKey} (msg ${telegramMessageId})`

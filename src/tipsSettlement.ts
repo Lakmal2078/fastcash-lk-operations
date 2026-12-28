@@ -1,6 +1,14 @@
 import { fetchOddsApiJson, hasOddsApiKeys } from "./oddsKeys";
 import type { Env } from "./types";
-import { escapeMarkdown } from "./utils";
+import {
+  buildMarketScanKeyboard,
+  editTelegramHtmlMessage,
+  renderTransparentResultsUpdate,
+  resolveBotPerformanceUrl,
+  resolvePublicChannelTarget,
+  type SettlementPickDisplayItem,
+  type TelegramInlineKeyboard,
+} from "./telegram/templates";
 
 const ODDS_API_BASE = "https://api.the-odds-api.com/v4";
 
@@ -214,74 +222,137 @@ export async function fetchScoresForSport(
   return data;
 }
 
+export interface SettlementTelegramMeta {
+  scheduledKey?: string | null;
+  slotTime?: string | null;
+  postedAt?: string | null;
+  updatedAt?: Date | string | null;
+  tipsJson?: string | null;
+  replyMarkup?: TelegramInlineKeyboard;
+}
+
+interface StoredPickMeta {
+  eventId?: string;
+  odds?: number;
+  market?: string;
+  commenceTime?: string;
+  marketProbability?: number;
+  consensusProbability?: number;
+  valueScore?: number;
+}
+
+function parseStoredPickMetaMap(tipsJson?: string | null): Map<string, StoredPickMeta> {
+  const map = new Map<string, StoredPickMeta>();
+  if (!tipsJson) return map;
+  try {
+    const parsed = JSON.parse(tipsJson);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        const eid = String(item?.eventId || "").trim();
+        if (eid) map.set(eid, item as StoredPickMeta);
+      }
+    }
+  } catch {
+    // ignore malformed historical tips_json
+  }
+  return map;
+}
+
+function extractPublishedDate(meta?: SettlementTelegramMeta): string | null {
+  if (meta?.scheduledKey) {
+    const datePart = String(meta.scheduledKey).split(":")[0]?.trim();
+    if (datePart && /^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
+      return datePart;
+    }
+  }
+  if (meta?.postedAt) return String(meta.postedAt);
+  return null;
+}
+
+function extractSessionSlot(meta?: SettlementTelegramMeta): string | null {
+  if (meta?.slotTime && String(meta.slotTime).trim()) return String(meta.slotTime).trim();
+  if (meta?.scheduledKey) {
+    const idx = String(meta.scheduledKey).indexOf(":");
+    if (idx > 0) return String(meta.scheduledKey).slice(idx + 1).trim();
+  }
+  return null;
+}
+
+function buildSettlementReplyMarkup(env: Partial<Env>, meta?: SettlementTelegramMeta): TelegramInlineKeyboard | undefined {
+  if (meta?.replyMarkup && meta.replyMarkup.inline_keyboard.length > 0) {
+    return meta.replyMarkup;
+  }
+  const channelUrl = (env.CHANNEL_URL || env.TIPS_CHANNEL_URL || "").trim() ||
+    ((env.CHANNEL_USERNAME || "").trim().startsWith("@") ? `https://t.me/${(env.CHANNEL_USERNAME || "").trim().slice(1)}` : undefined);
+  const performanceUrl = resolveBotPerformanceUrl(env);
+  const kb = buildMarketScanKeyboard({ performanceUrl, channelUrl });
+  return kb.inline_keyboard.length > 0 ? kb : undefined;
+}
+
 /**
- * Updates an existing Telegram channel tip message to reflect settled results with visual badges.
+ * Updates an existing Telegram channel tip message to reflect settled results with transparent badges.
+ * Preserves original published selection, market, odds, date, session, and available analysis metrics.
  */
 export async function updateTelegramMessageWithResults(
   env: Env,
   messageId: number,
   picks: PickResultRecord[],
-  overallResult: "WON" | "LOST" | "VOID" | "PARTIAL"
+  _overallResult: "WON" | "LOST" | "VOID" | "PARTIAL",
+  meta?: SettlementTelegramMeta
 ): Promise<boolean> {
-  const rawChannelTarget = (env.TIPS_CHANNEL_ID || env.CHANNEL_USERNAME || "").trim();
-  if (!env.BOT_TOKEN || !rawChannelTarget) return false;
-  const chatId = rawChannelTarget.startsWith("@")
-    ? rawChannelTarget
-    : rawChannelTarget.replace(/^id:\s*/i, "").trim();
+  const chatId = resolvePublicChannelTarget(env);
+  if (!env.BOT_TOKEN || !chatId) return false;
 
-  const wonCount = picks.filter((p) => p.result === "WON").length;
-  const pendingCount = picks.filter((p) => p.result === "PENDING").length;
-  const totalCount = picks.length;
-  const winPercent = totalCount > 0 ? Math.round((wonCount / totalCount) * 100) : 0;
+  const storedMap = parseStoredPickMetaMap(meta?.tipsJson);
+  const displayPicks: SettlementPickDisplayItem[] = picks.map((p) => {
+    const stored = storedMap.get(p.event_id);
+    const publishedOdds =
+      typeof p.odds === "number" && Number.isFinite(p.odds) && p.odds > 1
+        ? p.odds
+        : typeof stored?.odds === "number" && Number.isFinite(stored.odds) && stored.odds > 1
+        ? stored.odds
+        : null;
+    const consensusProbability =
+      typeof stored?.consensusProbability === "number" && Number.isFinite(stored.consensusProbability)
+        ? stored.consensusProbability
+        : typeof stored?.marketProbability === "number" && Number.isFinite(stored.marketProbability)
+        ? stored.marketProbability
+        : null;
+    const expectedValue =
+      typeof stored?.valueScore === "number" && Number.isFinite(stored.valueScore)
+        ? stored.valueScore
+        : null;
 
-  const badgeHeader =
-    pendingCount > 0
-      ? `📊 *LIVE RESULTS: ${wonCount}/${totalCount} WON (${pendingCount} Pending)* ⏳`
-      : overallResult === "WON"
-      ? `🏆 *RESULTS: 100% WON! (${wonCount}/${totalCount})* ✅`
-      : overallResult === "PARTIAL" || wonCount > 0
-      ? `📊 *RESULTS: ${wonCount}/${totalCount} WON (${winPercent}%)* 🎯`
-      : `🏁 *RESULTS: FINISHED (${wonCount}/${totalCount})*`;
-
-  const numberBadges = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣"];
-  const pickBlocks = picks.map((p, idx) => {
-    const b = numberBadges[idx] || `[${idx + 1}]`;
-    const resIcon = p.result === "WON" ? "✅ *WON*" : p.result === "LOST" ? "❌ *LOST*" : p.result === "VOID" ? "⚪ *VOID*" : "⏳ *PENDING*";
-    const scoreStr = p.score_home !== null && p.score_away !== null ? ` | 🥅 *Score:* ${p.score_home}-${p.score_away}` : "";
-    return [
-      `${b} *${escapeMarkdown(p.home_team)}* vs *${escapeMarkdown(p.away_team)}*`,
-      `🎯 *Pick:* \`${escapeMarkdown(p.selection)}\` — ${resIcon}${scoreStr}`,
-      `💹 *Odds:* *${p.odds.toFixed(2)}*`,
-    ].join("\n");
+    return {
+      homeTeam: p.home_team,
+      awayTeam: p.away_team,
+      selection: p.selection,
+      market: p.market || stored?.market || "h2h",
+      publishedOdds,
+      consensusProbability,
+      expectedValue,
+      commenceTime: p.commence_time || stored?.commenceTime || null,
+      scoreHome: p.score_home ?? null,
+      scoreAway: p.score_away ?? null,
+      result: p.result,
+    };
   });
 
-  const updatedText = [
-    "🇱🇰 *FREE TIPS RESULT UPDATE* 🎯",
-    badgeHeader,
-    "━━━━━━━━━━━━━━━━━━━━━━━━━",
-    pickBlocks.join("\n\n─────────────────────────\n\n"),
-    "━━━━━━━━━━━━━━━━━━━━━━━━━",
-    "ℹ️ _Results automatically verified via live official sports scores._",
-    "⚠️ _18+ පමණි. වගකීමෙන් යුතුව ක්‍රීඩා කරන්න._",
-  ].join("\n");
+  const updatedHtml = renderTransparentResultsUpdate({
+    picks: displayPicks,
+    publishedDate: extractPublishedDate(meta),
+    sessionSlot: extractSessionSlot(meta),
+    updatedAt: meta?.updatedAt ?? new Date(),
+  });
+
+  const replyMarkup = buildSettlementReplyMarkup(env, meta);
 
   try {
-    const resp = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/editMessageText`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        message_id: messageId,
-        text: updatedText,
-        parse_mode: "Markdown",
-        disable_web_page_preview: true,
-      }),
-    });
-    const data = (await resp.json()) as { ok: boolean; description?: string };
-    if (!data.ok) {
-      console.warn(`[Tips Settlement] editMessageText returned not ok: ${data.description}`);
+    const result = await editTelegramHtmlMessage(env.BOT_TOKEN, chatId, messageId, updatedHtml, replyMarkup);
+    if (!result.ok) {
+      console.warn(`[Tips Settlement] editMessageText returned not ok: ${result.description}`);
     }
-    return data.ok;
+    return result.ok;
   } catch (err) {
     console.error("[Tips Settlement] Failed to edit Telegram message:", err);
     return false;
@@ -294,7 +365,8 @@ async function editTelegramOnce(
   messageId: number,
   picks: PickResultRecord[],
   overall: "WON" | "LOST" | "VOID" | "PARTIAL",
-  nowIso: string
+  nowIso: string,
+  meta?: SettlementTelegramMeta
 ): Promise<boolean> {
   const claim = await env.DB.prepare(`
     UPDATE tip_posts SET telegram_edited_at='SENDING', updated_at=datetime('now')
@@ -302,7 +374,7 @@ async function editTelegramOnce(
       (telegram_edited_at='SENDING' AND updated_at <= datetime('now','-10 minutes')))
   `).bind(postId).run();
   if ((claim.meta?.changes ?? 0) !== 1) return false;
-  const sent = await updateTelegramMessageWithResults(env, messageId, picks, overall);
+  const sent = await updateTelegramMessageWithResults(env, messageId, picks, overall, { ...meta, updatedAt: nowIso });
   await env.DB.prepare(`
     UPDATE tip_posts SET telegram_edited_at=?, updated_at=datetime('now')
     WHERE id=? AND telegram_edited_at='SENDING'
@@ -333,7 +405,7 @@ export async function settlePendingTips(
   const nowIso = now.toISOString();
   const rows = (await env.DB.prepare(`
     SELECT id, scheduled_key, slot_time, event_id, sport_key, sport_title, home_team, away_team,
-           commence_time, market, selection, odds, message_id, tips_json, result, settled_at
+           commence_time, market, selection, odds, message_id, tips_json, result, settled_at, posted_at
     FROM tip_posts
     WHERE status = 'POSTED'
       AND (result IS NULL OR result = 'PENDING' OR (result IN ('WON','LOST','VOID','PARTIAL') AND telegram_edited_at IS NULL))
@@ -504,6 +576,7 @@ export async function settlePendingTips(
     picks: PickResultRecord[];
     overall?: "WON" | "LOST" | "VOID" | "PARTIAL";
     messageId?: number;
+    meta?: SettlementTelegramMeta;
   }> = [];
 
   for (const post of rows) {
@@ -529,6 +602,13 @@ export async function settlePendingTips(
       postUpdates.push({
         postId: Number(post.id), kind: "settled", statement, picks, overall,
         messageId: post.message_id ? Number(post.message_id) : undefined,
+        meta: {
+          scheduledKey: post.scheduled_key,
+          slotTime: post.slot_time,
+          postedAt: post.posted_at,
+          tipsJson: post.tips_json,
+          updatedAt: nowIso,
+        },
       });
     } else {
       const pendingKickoffs = picks
@@ -566,6 +646,13 @@ export async function settlePendingTips(
       postUpdates.push({
         postId: Number(post.id), kind: "retry", statement, picks,
         messageId: post.message_id ? Number(post.message_id) : undefined,
+        meta: {
+          scheduledKey: post.scheduled_key,
+          slotTime: post.slot_time,
+          postedAt: post.posted_at,
+          tipsJson: post.tips_json,
+          updatedAt: nowIso,
+        },
       });
     }
   }
@@ -587,7 +674,7 @@ export async function settlePendingTips(
           newlySettledByPost.has(entry.postId) &&
           !failedWritePosts.has(entry.postId)
         ) {
-          if (await updateTelegramMessageWithResults(env, entry.messageId, entry.picks, "PARTIAL")) {
+          if (await updateTelegramMessageWithResults(env, entry.messageId, entry.picks, "PARTIAL", entry.meta)) {
             summary.editedTelegramMessages++;
           }
         }
@@ -595,7 +682,7 @@ export async function settlePendingTips(
       }
       summary.settledPosts++;
       if (options?.sendTelegramUpdate !== false && entry.messageId && entry.overall) {
-        if (await editTelegramOnce(env, entry.postId, entry.messageId, entry.picks, entry.overall, nowIso)) {
+        if (await editTelegramOnce(env, entry.postId, entry.messageId, entry.picks, entry.overall, nowIso, entry.meta)) {
           summary.editedTelegramMessages++;
         }
       }
@@ -604,7 +691,7 @@ export async function settlePendingTips(
 
   // Retry a failed Telegram edit for already-settled posts without re-querying scores.
   const notifyRows = (await env.DB.prepare(`
-    SELECT id,message_id,result FROM tip_posts
+    SELECT id,message_id,result,scheduled_key,slot_time,posted_at,tips_json FROM tip_posts
     WHERE status='POSTED' AND result IN ('WON','LOST','VOID','PARTIAL')
       AND (telegram_edited_at IS NULL OR (telegram_edited_at='SENDING' AND updated_at <= datetime('now','-10 minutes'))) AND message_id IS NOT NULL
     ORDER BY settled_at ASC LIMIT ?
@@ -629,7 +716,13 @@ export async function settlePendingTips(
     const resultRows = notifyResultsByPost.get(Number(post.id)) || [];
     const picks = resultRows.filter((p) => ["WON","LOST","VOID"].includes(p.result) && Number(p.completed) === 1);
     if (!picks.length || picks.length !== resultRows.length) continue;
-    if (await editTelegramOnce(env, Number(post.id), Number(post.message_id), picks, post.result, nowIso)) {
+    if (await editTelegramOnce(env, Number(post.id), Number(post.message_id), picks, post.result, nowIso, {
+      scheduledKey: post.scheduled_key,
+      slotTime: post.slot_time,
+      postedAt: post.posted_at,
+      tipsJson: post.tips_json,
+      updatedAt: nowIso,
+    })) {
       summary.editedTelegramMessages++;
     }
   }
@@ -693,10 +786,16 @@ export async function overrideTipSettlement(
     const overall = anyLost && anyWon ? "PARTIAL" : anyLost ? "LOST" : anyWon ? "WON" : "VOID";
     await env.DB.prepare("UPDATE tip_posts SET result=?,settled_at=?,next_retry_at=NULL,settlement_note=?,updated_at=datetime('now') WHERE id=?")
       .bind(overall,now,`Admin override: ${input.note.slice(0,400)}`,input.tipPostId).run();
-    const post = await env.DB.prepare("SELECT message_id,telegram_edited_at FROM tip_posts WHERE id=?").bind(input.tipPostId).first<any>();
+    const post = await env.DB.prepare("SELECT message_id,telegram_edited_at,scheduled_key,slot_time,posted_at,tips_json FROM tip_posts WHERE id=?").bind(input.tipPostId).first<any>();
     if (post?.message_id && !post.telegram_edited_at) {
       const picks = (await env.DB.prepare("SELECT * FROM tip_results WHERE tip_post_id=?").bind(input.tipPostId).all<any>()).results as PickResultRecord[];
-      await editTelegramOnce(env, input.tipPostId, Number(post.message_id), picks, overall, now);
+      await editTelegramOnce(env, input.tipPostId, Number(post.message_id), picks, overall, now, {
+        scheduledKey: post.scheduled_key,
+        slotTime: post.slot_time,
+        postedAt: post.posted_at,
+        tipsJson: post.tips_json,
+        updatedAt: now,
+      });
     }
   }
   return true;

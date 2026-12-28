@@ -91,7 +91,7 @@ import { getMonthlyCreditSummary, canMakeOddsRequest } from "./oddsCreditManager
 import { refreshBestOddsOnDemand, getCachedBestOdds, getRecentValueAlerts } from "./bestOdds";
 import { upsertLiveScoreEvents, getCachedLiveScores } from "./liveScores";
 import { getDetailedPerformanceReport } from "./tipsPerformance";
-import { checkTelegramBotConnection } from "./telegramStatus";
+import { checkTelegramBotConnection, checkTelegramSystemHealth } from "./telegramStatus";
 import { renderAdminPage, renderAdminLoginPage } from "./adminPage";
 import { renderPrivacyPage } from "./privacyPage";
 
@@ -415,6 +415,16 @@ export async function handleApiRequest(
     const botStatus = await checkTelegramBotConnection(env, safeTimeout);
 
     return json(botStatus, 200, headers);
+  }
+
+  // Authenticated comprehensive Telegram & Infrastructure Health Check (/api/admin/telegram-health)
+  if (path === "/api/admin/telegram-health" && (method === "GET" || method === "HEAD")) {
+    const denied = await requireAdmin(request, env);
+    if (denied) return denied;
+    const headers = { "Cache-Control": "no-store", ...securityHeaders() };
+    if (method === "HEAD") return new Response(null, { status: 200, headers });
+    const health = await checkTelegramSystemHealth(env);
+    return json(health, 200, headers);
   }
 
   // Telegram webhook management (authenticated, mutation via POST only).

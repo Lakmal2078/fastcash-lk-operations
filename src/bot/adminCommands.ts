@@ -3,6 +3,7 @@ import * as db from "../db";
 import { cleanupOldR2Logs } from "../logCleanup";
 import type { SystemStats } from "../types";
 import { escapeMarkdown } from "../utils";
+import { hasAdminPermission, resolveAdminRole } from "./accessControl";
 import { BotRuntime, getUserLang, MyContext } from "./context";
 import { renderReferralDashboard } from "./referrals";
 
@@ -33,28 +34,71 @@ export function formatAdminStats(stats: SystemStats): string {
   );
 }
 
-export async function renderAdminPanel(ctx: MyContext, _userId: number, isEdit = false) {
-  const kb = new InlineKeyboard()
-    .text("📊 Stats & Analytics", "admin_stats")
-    .row()
-    .text("💰 Pending Deposits", "admin_pend_deposits")
-    .row()
-    .text("💸 Pending Withdrawals", "admin_pend_withdraws")
-    .row()
-    .text("📢 Broadcast", "admin_broadcast")
-    .row()
-    .text("📣 Post to Official Channel", "admin_channel_post")
-    .row()
-    .text("🧾 Free Tips Status", "admin_tips_status")
-    .row()
-    .text("🧹 Cleanup R2 Logs (>30d)", "admin_clean_logs")
-    .row()
-    .text("⬅️ Back", "back");
-  const text = "🧑‍💼 *ADMIN CONTROL PANEL*";
+export async function renderAdminPanel(ctx: MyContext, userId: number, isEdit = false, adminIds?: Set<number>) {
+  const env = ctx.env;
+  const effectiveAdmins = adminIds ?? new Set<number>([userId]);
+  const role = resolveAdminRole(env, effectiveAdmins, userId) || "super_admin";
+
+  const [stats, queues] = await Promise.all([
+    db.getStats(env.DB).catch(() => null),
+    db.getOperationalQueueCounts(env.DB).catch(() => ({
+      openTickets: 0,
+      failedNotifications: 0,
+      pendingBroadcastJobs: 0,
+    })),
+  ]);
+
+  const pendDep = stats?.pendingDeposits ?? 0;
+  const pendWd = stats?.pendingWithdrawals ?? 0;
+
+  const text = [
+    "🧑‍💼 <b>FAST X CASH — ADMIN CONTROL CENTRE</b>",
+    `<i>Role: ${role.toUpperCase()} · Status: Online</i>`,
+    "━━━━━━━━━━━━━━━━━━",
+    `💰 Pending Deposits: <b>${pendDep}</b>`,
+    `💸 Pending Withdrawals: <b>${pendWd}</b>`,
+    `🎫 Open Tickets: <b>${queues.openTickets}</b>`,
+    `📢 Queued Broadcasts: <b>${queues.pendingBroadcastJobs}</b>`,
+    `⚠️ Delivery Failures: <b>${queues.failedNotifications}</b>`,
+  ].join("\n");
+
+  const kb = new InlineKeyboard();
+  if (hasAdminPermission(env, effectiveAdmins, userId, "transactions")) {
+    kb.text(`💰 Deposits (${pendDep})`, "admin_tx:DEP:PENDING:0")
+      .text(`💸 Withdrawals (${pendWd})`, "admin_tx:WD:PENDING:0")
+      .row()
+      .text("🔎 Search Transactions", "admin_tx_search")
+      .row();
+  }
+  if (hasAdminPermission(env, effectiveAdmins, userId, "tickets")) {
+    kb.text(`🎫 Support Tickets (${queues.openTickets})`, "admin_tickets").row();
+  }
+  if (hasAdminPermission(env, effectiveAdmins, userId, "broadcast")) {
+    kb.text(`📢 Durable Broadcast (${queues.pendingBroadcastJobs})`, "admin_broadcast")
+      .text("📣 Official Channel", "admin_channel_post")
+      .row();
+  }
+  if (hasAdminPermission(env, effectiveAdmins, userId, "stats")) {
+    kb.text("📊 Analytics & Stats", "admin_stats")
+      .text("🧾 Free Tips Status", "admin_tips_status")
+      .row();
+  }
+  if (hasAdminPermission(env, effectiveAdmins, userId, "health")) {
+    kb.text("🩺 System Health", "admin_health")
+      .text(`🔁 Retry Failed (${queues.failedNotifications})`, "admin_retry_notifs")
+      .row();
+  }
+  if (hasAdminPermission(env, effectiveAdmins, userId, "cleanup")) {
+    kb.text("🧹 Cleanup R2 Logs (>30d)", "admin_clean_logs").row();
+  }
+  kb.text("⬅️ Main Menu", "back");
+
   if (isEdit) {
-    await ctx.editMessageText(text, { parse_mode: "Markdown", reply_markup: kb });
+    await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() =>
+      ctx.reply(text, { parse_mode: "HTML", reply_markup: kb })
+    );
   } else {
-    await ctx.reply(text, { parse_mode: "Markdown", reply_markup: kb });
+    await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
   }
 }
 
@@ -67,13 +111,13 @@ export function registerAdminCommands(runtime: BotRuntime) {
     if (!user) return;
     await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
-    if (!adminIds.has(user.id)) {
+    if (!hasAdminPermission(env, adminIds, user.id, "panel")) {
       await ctx.reply("🔒 මෙම විධානය භාවිත කළ හැක්කේ Bot Admin වරුන්ට පමණි (Admin access required).", {
         reply_markup: mainMenu(user.id, lang),
       });
       return;
     }
-    await renderAdminPanel(ctx, user.id, false);
+    await renderAdminPanel(ctx, user.id, false, adminIds);
   });
 
   // ========== /stats command (Admin Only) ==========

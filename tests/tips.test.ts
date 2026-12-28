@@ -123,7 +123,7 @@ describe("scheduled tips", () => {
     expect(candidates.map((c) => c.selection)).toEqual(["Real Madrid", "Lakers", "Arsenal"]);
   });
 
-  it("formats tips message with clear badges, visual separators between matches, and Markdown template", () => {
+  it("formats tips message with FASTCASH LK branding, clean match dividers, and HTML template", () => {
     const mockCandidates: TipCandidate[] = [
       {
         event: {
@@ -183,38 +183,44 @@ describe("scheduled tips", () => {
 
     const message = formatTipMessage(mockCandidates, "18:00", "https://t.me/example_channel");
 
-    // Badges & sports
-    expect(message).toContain("1️⃣ ⚽ *Premier League*");
-    expect(message).toContain("2️⃣ ⚽ *La Liga*");
-    expect(message).toContain("3️⃣ 🏀 *NBA*");
+    // Brand & badges
+    expect(message).toContain("<b>FAST X CASH</b>");
+    expect(message).toContain("SPORTS INTELLIGENCE");
+    expect(message).toContain("DAILY MATCH PICKS");
+    expect(message).toContain("<b>01</b> · ⚽ Football | Premier League");
+    expect(message).toContain("<b>02</b> · ⚽ Football | La Liga");
+    expect(message).toContain("<b>03</b> · 🏀 Basketball | NBA");
 
-    // Card-style pick rows (1X2 · Team Win · odds)
+    // Selections & market
     expect(message).toContain("Leeds United Win");
     expect(message).toContain("Real Madrid Win");
     expect(message).toContain("Boston Celtics Win");
-    expect(message).toContain("*1X2*");
+    expect(message).toContain("1X2 (Match Result)");
 
     // Visual separators between matches
-    const separatorCount = (message.match(/─────────────────────────/g) || []).length;
+    const separatorCount = (message.match(/──────────────────/g) || []).length;
     expect(separatorCount).toBe(2); // exactly between match 1-2 and match 2-3
 
     // Header and footer borders
-    expect(message).toContain("━━━━━━━━━━━━━━━━━━━━━━━━━");
+    expect(message).toContain("━━━━━━━━━━━━━━━━━━");
 
-    // Accumulator and link
-    expect(message).toContain("Multiplier Odds (Accumulator)");
-    expect(message).toContain("[👉 අපගේ නිල Channel එකට එක්වන්න (Join Channel)](https://t.me/example_channel)");
+    // No accumulator odds or subjective stars in default public message
+    expect(message).not.toContain("Multiplier Odds");
+    expect(message).not.toContain("⭐");
+    expect(message).toContain('href="https://t.me/example_channel"');
     expect(message).toContain("18:00");
   });
 
-  it("formats fallback tip message properly with Markdown template", () => {
+  it("formats fallback tip message properly with FAST X CASH HTML Market Scan Complete template", () => {
     const fallback = formatFallbackTip("18:00", "https://t.me/example_channel");
-    expect(fallback).toContain("*FREE TIPS UPDATE (ශ්‍රී ලංකා)*");
+    expect(fallback).toContain("<b>FAST X CASH</b>");
+    expect(fallback).toContain("MARKET SCAN COMPLETE");
     expect(fallback).toContain("18:00");
-    expect(fallback).toContain("පෙරහන් සාරාංශය (Scan Summary)");
+    expect(fallback).toContain("SCAN SUMMARY");
     expect(fallback).toContain("Matches Scanned");
-    expect(fallback).toContain("Passed Filter");
-    expect(fallback).toContain("[👉 අපගේ Channel එකට එක්වන්න](https://t.me/example_channel)");
+    expect(fallback).toContain("Qualified Picks");
+    expect(fallback).toContain("Next Update:");
+    expect(fallback).toContain('href="https://t.me/example_channel"');
   });
 
   it("renders contextual scan metrics when stats are provided to fallback tip", () => {
@@ -223,9 +229,9 @@ describe("scheduled tips", () => {
       passedMatches: 0,
       sportsScanned: 5,
     });
-    expect(fallback).toContain("Matches Scanned): *28*");
-    expect(fallback).toContain("Passed Filter): *0*");
-    expect(fallback).toContain("Sports Feeds): *5*");
+    expect(fallback).toContain("Matches Scanned: <b>28</b>");
+    expect(fallback).toContain("Qualified Picks: <b>0</b>");
+    expect(fallback).toContain("Sports Checked: <b>5</b>");
   });
 
   it("builds direct match bet link with specific match and selection parameters", () => {
@@ -283,11 +289,12 @@ describe("scheduled tips", () => {
     };
 
     const label = formatMatchButtonLabel(candidate, 0);
-    expect(label).toContain("1️⃣ 🏀 Bet:");
-    expect(label).toContain("Golden State Warriors vs Los Angeles Lakers");
+    expect(label).toContain("01 · 🏀");
+    expect(label).toContain("Golden State Warriors vs Los");
+    expect(label).toContain("(Affiliate)");
   });
 
-  it("builds inline keyboard with a button for each specific match mentioned in tips", () => {
+  it("builds inline keyboard with affiliate-disclosed match buttons and channel link", () => {
     const candidates: TipCandidate[] = [
       {
         event: {
@@ -329,41 +336,34 @@ describe("scheduled tips", () => {
 
     const keyboard = buildTipsInlineKeyboard(candidates, "https://1xbet.example.com", "https://t.me/test_channel");
 
-    // Must have rows: 2 matches + 1 accumulator + 1 channel button
-    expect(keyboard.inline_keyboard.length).toBe(4);
+    // Default public keyboard: 2 matches + 1 official channel row (no accumulator by default)
+    expect(keyboard.inline_keyboard.length).toBe(3);
 
     // Row 1: First match button linking directly to XBET_LINK for Liverpool vs Everton
     const btn1 = keyboard.inline_keyboard[0][0];
-    expect(btn1.text).toContain("1️⃣ ⚽ Bet: Liverpool vs Everton");
+    expect(btn1.text).toContain("01 · ⚽ Liverpool vs Everton (Affiliate)");
     expect(btn1.url).toContain("match=Liverpool+vs+Everton");
     expect(btn1.url).toContain("event_id=m1");
     expect(btn1.url).toContain("pick=Liverpool");
 
     // Row 2: Second match button linking directly to XBET_LINK for Alcaraz vs Sinner
     const btn2 = keyboard.inline_keyboard[1][0];
-    expect(btn2.text).toContain("2️⃣ 🎾 Bet: Alcaraz C. vs Sinner J.");
+    expect(btn2.text).toContain("02 · 🎾 Alcaraz C. vs Sinner J. (Affiliate)");
     expect(btn2.url).toContain("match=Alcaraz+C.+vs+Sinner+J.");
     expect(btn2.url).toContain("event_id=m2");
     expect(btn2.url).toContain("pick=Alcaraz+C.");
 
-    // Row 3: Accumulator button
-    const btnAccum = keyboard.inline_keyboard[2][0];
-    expect(btnAccum.text).toContain("Bet Accumulator");
-    expect(btnAccum.url).toContain("bet_type=accumulator");
-
-    // Row 4: Channel link button
-    const btnChannel = keyboard.inline_keyboard[3][0];
-    expect(btnChannel.text).toContain("Join Official Channel");
+    // Row 3: Channel link button
+    const btnChannel = keyboard.inline_keyboard[2][0];
+    expect(btnChannel.text).toContain("Official Channel");
     expect(btnChannel.url).toBe("https://t.me/test_channel");
   });
 
-  it("builds fallback inline keyboard with default link and channel", () => {
+  it("builds fallback inline keyboard without direct betting promotional buttons", () => {
     const kb = buildFallbackInlineKeyboard("https://1xbet.example.com", "https://t.me/test_channel");
-    expect(kb.inline_keyboard.length).toBe(2);
-    expect(kb.inline_keyboard[0][0].text).toBe("🎲 Go to 1xBet");
-    expect(kb.inline_keyboard[0][0].url).toBe("https://1xbet.example.com");
-    expect(kb.inline_keyboard[1][0].text).toBe("📣 Join Official Channel");
-    expect(kb.inline_keyboard[1][0].url).toBe("https://t.me/test_channel");
+    expect(kb.inline_keyboard.length).toBe(1);
+    expect(kb.inline_keyboard[0][0].text).toContain("Official Channel");
+    expect(kb.inline_keyboard[0][0].url).toBe("https://t.me/test_channel");
   });
 
   it("never returns candidates with event IDs that are in the excluded set", () => {

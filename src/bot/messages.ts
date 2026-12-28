@@ -2,16 +2,28 @@ import { InlineKeyboard } from "grammy";
 import * as db from "../db";
 import { t } from "../i18n";
 import { backupReceiptToR2, R2FileMetadata } from "../r2Storage";
-import { escapeCode, escapeMarkdown, getTransactionLimits, validateTransactionAmount } from "../utils";
+import { ANNOUNCEMENT_TEMPLATES, escapeHtml, isValidAnnouncementType } from "../telegram/templates";
+import { escapeCode, getTransactionLimits, validateTransactionAmount } from "../utils";
+import { hasAdminPermission } from "./accessControl";
+import { formatBroadcastMessageHtml, type BroadcastDraft } from "./broadcastSystem";
+import { createCashierDraftId, renderCashierReviewScreen } from "./cashierCallbacks";
+import {
+  buildPreviewKeyboard,
+  buildPreviewMessageHtml,
+  createDraftId,
+  isDraftExpired,
+  type ChannelPostDraft,
+} from "./channelPostFlow";
 import { BotRuntime, getUserLang } from "./context";
 import { appendContactButtons, cancelKeyboard, quickAmountKeyboard, showFaqMenu } from "./keyboards";
 import { getMethodDisplayName } from "./payments";
+import { notifyUserOfSupportReply, renderTicketThread, type TicketCategory } from "./supportSystem";
 import type { Transactions } from "./transactions";
 
 export function registerMessages(runtime: BotRuntime, transactions: Transactions) {
   const { bot, env, adminIds, mainMenu } = runtime;
 
-  const { notifyR2ScreenshotUploadToAdminChannel, handleDepositExecution, handleWithdrawalExecution } = transactions;
+  const { notifyR2ScreenshotUploadToAdminChannel } = transactions;
 
   // ========== General message handler (Multi-step forms & Automated FAQ) ==========
   bot.on("message", async (ctx) => {
@@ -83,26 +95,27 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
 
     // Automated Response & FAQ intent matching for non-form messages
     if (!state) {
-      // If user sends a photo when no state is active, treat it as a deposit receipt confirmation!
+      // Privacy guard: NEVER auto-upload unprompted photos to R2 or forward to ADMIN_CHANNEL_ID.
+      // Ask the user for explicit confirmation before treating a photo as a deposit receipt.
       if (ctx.message?.photo && ctx.message.photo.length > 0) {
         const fileId = ctx.message.photo[ctx.message.photo.length - 1].file_id;
-
-        // Upload screenshot to R2 and send notification to ADMIN_CHANNEL_ID
-        const r2Meta = await backupReceiptToR2(env, env.BOT_TOKEN, fileId, `conf_${user.id}_${Date.now()}`);
-        if (r2Meta) {
-          await notifyR2ScreenshotUploadToAdminChannel(ctx, user, r2Meta, { photoFileId: fileId });
-        }
-
-        await db.setUserState(env.DB, user.id, "confirm_deposit_player_id", {
-          method: "BOC",
+        await db.setUserState(env.DB, user.id, "pending_photo_confirm", {
           photo: fileId,
-          r2Meta,
-          r2Url: r2Meta?.r2Url || null,
-          isConfirmationWorkflow: true,
+          createdAt: Date.now(),
         });
-        await ctx.reply(dict.photoReceived, {
-          parse_mode: "Markdown",
-          reply_markup: cancelKeyboard(lang),
+        const confirmPrompt =
+          lang === "en"
+            ? "📸 <b>Photo Received</b>\n\nWould you like to submit this photo as a <b>Deposit Receipt</b>?\n<i>Nothing has been stored or shared with admins yet.</i>"
+            : lang === "ta"
+            ? "📸 <b>புகைப்படம் பெறப்பட்டது</b>\n\nஇதை <b>வைப்பு ரசீதாக (Deposit Receipt)</b> சமர்ப்பிக்க விரும்புகிறீர்களா?\n<i>உங்கள் உறுதிப்படுத்தல் இன்றி எதுவும் சேமிக்கப்படவில்லை.</i>"
+            : "📸 <b>ඡායාරූපයක් ලැබුණි</b>\n\nමෙය <b>තැන්පතු රිසිට්පතක් (Deposit Receipt)</b> ලෙස යොමු කිරීමට අවශ්‍යද?\n<i>ඔබ තහවුරු කරන තෙක් මෙය ගබඩා කිරීම හෝ Admin වෙත යැවීම සිදු නොකෙරේ.</i>";
+        const kb = new InlineKeyboard()
+          .text(lang === "en" ? "✅ Yes, Deposit Receipt" : lang === "ta" ? "✅ ஆம், வைப்பு ரசீது" : "✅ ඔව්, Deposit Receipt එකක්", "photo_confirm:receipt")
+          .row()
+          .text(lang === "en" ? "❌ No, Ignore Photo" : lang === "ta" ? "❌ இல்லை, புறக்கணி" : "❌ නැත, ඉවතලන්න", "photo_confirm:ignore");
+        await ctx.reply(confirmPrompt, {
+          parse_mode: "HTML",
+          reply_markup: kb,
         });
         return;
       }
@@ -273,116 +286,238 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
       return;
     }
 
-    if (state.state === "await_channel_post" && ctx.message.text) {
-      if (!adminIds.has(user.id)) return;
-      const channelTarget = (env.CHANNEL_USERNAME || "").trim();
-      const channelPost = ctx.message.text.trim();
-      await db.clearUserState(env.DB, user.id);
-      if (!channelPost) {
-        await ctx.reply("⚠️ හිස් post එකක් Official Channel එකට යැවිය නොහැක.", {
+    if (state.state === "channel_post_title" && ctx.message.text) {
+      if (!adminIds.has(user.id)) {
+        await db.clearUserState(env.DB, user.id);
+        return;
+      }
+      const draft = (state.data || {}) as Partial<ChannelPostDraft>;
+      if (!draft.draftId || !isValidAnnouncementType(draft.templateType) || isDraftExpired(draft)) {
+        await db.clearUserState(env.DB, user.id);
+        await ctx.reply("⚠️ Channel post session expired. Please start again from the Admin Panel.", {
           reply_markup: mainMenu(user.id, lang),
         });
         return;
       }
 
-      try {
-        const posted = await ctx.api.sendMessage(channelTarget, channelPost, {
-          link_preview_options: { is_disabled: true },
+      const title = ctx.message.text.trim();
+      if (!title) {
+        await ctx.reply("⚠️ Title cannot be empty. Please enter a title:", {
+          reply_markup: cancelKeyboard(lang),
         });
-        await ctx.reply(
-          `✅ Official Channel post එක සාර්ථකව යවන ලදී.\n\n🆔 Message ID: ${posted.message_id}`,
-          { reply_markup: mainMenu(user.id, lang) }
-        );
-      } catch (err: any) {
-        console.error("[Official Channel Post] Failed:", err);
-        await ctx.reply(
-          `❌ Official Channel post එක යැවීමට නොහැකි විය.\n\n${err?.description || err?.message || "Telegram API error"}`,
-          { reply_markup: mainMenu(user.id, lang) }
-        );
+        return;
       }
+      if (title.length > 200) {
+        await ctx.reply(`⚠️ Title is too long (${title.length}/200 characters). Please enter a shorter title:`, {
+          reply_markup: cancelKeyboard(lang),
+        });
+        return;
+      }
+
+      const updatedDraft: ChannelPostDraft = {
+        draftId: draft.draftId,
+        templateType: draft.templateType,
+        title,
+        content: typeof draft.content === "string" ? draft.content : "",
+        createdAt: Date.now(),
+        editingField: null,
+      };
+
+      if (draft.editingField === "title" && updatedDraft.content.trim().length > 0) {
+        const preview = buildPreviewMessageHtml(updatedDraft);
+        if (!preview.valid || !preview.previewHtml) {
+          await ctx.reply(`⚠️ ${preview.error || "Message is too long."} Please shorten the title:`, {
+            reply_markup: cancelKeyboard(lang),
+          });
+          return;
+        }
+        await db.setUserState(env.DB, user.id, "channel_post_preview", updatedDraft);
+        await ctx.reply(preview.previewHtml, {
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          reply_markup: buildPreviewKeyboard(updatedDraft),
+        });
+        return;
+      }
+
+      const meta = ANNOUNCEMENT_TEMPLATES[updatedDraft.templateType];
+      await db.setUserState(env.DB, user.id, "channel_post_body", updatedDraft);
+      await ctx.reply(
+        `${meta.emoji} Title saved: <b>${escapeHtml(title)}</b>\n\nStep 2/2: Enter the announcement <b>Content</b>.`,
+        { parse_mode: "HTML", reply_markup: cancelKeyboard(lang) }
+      );
       return;
     }
 
-    // Broadcast handling with chunked batching & Telegram Rate-Limiting & 429 Backoff protection
-    if (state.state === "await_broadcast" && ctx.message.text) {
-      if (!adminIds.has(user.id)) return;
-      const totalUsers = await db.getTotalUserCount(env.DB);
-      if (totalUsers === 0) {
+    if ((state.state === "channel_post_body" || state.state === "await_channel_post") && ctx.message.text) {
+      if (!adminIds.has(user.id)) {
         await db.clearUserState(env.DB, user.id);
-        await ctx.reply("ℹ️ Broadcast යැවීමට ලියාපදිංචි පරිශීලකයින් නොමැත.", {
+        return;
+      }
+      const isLegacy = state.state === "await_channel_post";
+      const prev = (state.data || {}) as Partial<ChannelPostDraft>;
+      if (!isLegacy && (!prev.draftId || !isValidAnnouncementType(prev.templateType) || isDraftExpired(prev))) {
+        await db.clearUserState(env.DB, user.id);
+        await ctx.reply("⚠️ Channel post session expired. Please start again from the Admin Panel.", {
           reply_markup: mainMenu(user.id, lang),
         });
         return;
       }
 
+      const content = ctx.message.text.trim();
+      if (!content) {
+        await ctx.reply("⚠️ Content cannot be empty. Please enter your post content:", {
+          reply_markup: cancelKeyboard(lang),
+        });
+        return;
+      }
+
+      const draft: ChannelPostDraft = {
+        draftId: !isLegacy && prev.draftId ? prev.draftId : createDraftId(),
+        templateType: !isLegacy && isValidAnnouncementType(prev.templateType) ? prev.templateType : "custom",
+        title: !isLegacy && typeof prev.title === "string" ? prev.title : "",
+        content,
+        createdAt: Date.now(),
+        editingField: null,
+      };
+
+      const preview = buildPreviewMessageHtml(draft);
+      if (!preview.valid || !preview.previewHtml) {
+        await ctx.reply(`⚠️ ${preview.error || "Invalid announcement."} Please shorten or revise your content:`, {
+          reply_markup: cancelKeyboard(lang),
+        });
+        return;
+      }
+
+      await db.setUserState(env.DB, user.id, "channel_post_preview", draft);
+      await ctx.reply(preview.previewHtml, {
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+        reply_markup: buildPreviewKeyboard(draft),
+      });
+      return;
+    }
+
+    // Durable Broadcast System 2.0 text inputs (Title -> Content -> Preview)
+    if (state.state === "bcast_title" && ctx.message.text) {
+      if (!hasAdminPermission(env, adminIds, user.id, "broadcast")) return;
+      const draft = (state.data || {}) as Partial<BroadcastDraft>;
+      const title = ctx.message.text.trim().slice(0, 120);
+      if (!title) {
+        await ctx.reply("⚠️ Broadcast title cannot be empty.", { reply_markup: cancelKeyboard(lang) });
+        return;
+      }
+      await db.setUserState(env.DB, user.id, "bcast_body", { ...draft, title, createdAt: Date.now() });
+      await ctx.reply(`📢 Title saved: <b>${escapeHtml(title)}</b>\n\nStep 2/2: Enter the broadcast message content:`, {
+        parse_mode: "HTML",
+        reply_markup: cancelKeyboard(lang),
+      });
+      return;
+    }
+
+    if ((state.state === "bcast_body" || state.state === "await_broadcast") && ctx.message.text) {
+      if (!hasAdminPermission(env, adminIds, user.id, "broadcast")) return;
+      const prev = (state.data || {}) as Partial<BroadcastDraft>;
+      const content = ctx.message.text.trim();
+      if (!content) {
+        await ctx.reply("⚠️ Broadcast message cannot be empty.", { reply_markup: cancelKeyboard(lang) });
+        return;
+      }
+      const category = prev.category || "PROMOTIONAL";
+      const draft: BroadcastDraft = {
+        draftId: prev.draftId || createDraftId(),
+        category,
+        title: prev.title || "Official Announcement",
+        content,
+        createdAt: Date.now(),
+      };
+      const audience = await db.getEligibleBroadcastUserIds(env.DB, category);
+      const previewHtml = formatBroadcastMessageHtml(draft.title, draft.content, category);
+      await db.setUserState(env.DB, user.id, "bcast_preview", draft);
+
+      const kb = new InlineKeyboard()
+        .text(`✅ Queue & Send (${audience.eligible.length} users)`, `bcast:start:${draft.draftId}`)
+        .row()
+        .text("❌ Cancel", "admin_broadcast");
+
       await ctx.reply(
-        `📢 *Broadcast ආරම්භ විය (Started)*\n\n` +
-        `👥 මුළු සාමාජිකයින්: *${totalUsers}*\n` +
-        `⏳ Telegram Rate Limit (25 msg/s) ආරක්ෂාව සමඟ යවමින් පවතී...`,
-        { parse_mode: "Markdown" }
+        [
+          `👁️ <b>BROADCAST PREVIEW (${category})</b>`,
+          `👥 Eligible Recipients: <b>${audience.eligible.length}</b> · 🛡️ Opted-Out/Excluded: <b>${audience.skipped}</b>`,
+          "━━━━━━━━━━━━━━━━━━",
+          previewHtml,
+          "━━━━━━━━━━━━━━━━━━",
+          "<i>Delivery runs durably in D1-backed batches via the 5-minute maintenance cron.</i>",
+        ].join("\n"),
+        { parse_mode: "HTML", reply_markup: kb }
       );
+      return;
+    }
 
-      const broadcastText = `📢 *Announcement:*\n\n${escapeMarkdown(ctx.message.text)}`;
-      const adminChatId = ctx.chat.id;
-      const api = ctx.api;
-
-      // Cloudflare Workers abort a request handler that runs too long, and
-      // Telegram re-delivers the update - which would send the broadcast twice.
-      // So the send loop runs as a background task via waitUntil().
-      const broadcastTask = (async () => {
-        let success = 0;
-        let blocked = 0;
-        let failed = 0;
-        const batchSize = 250;
-        let offset = 0;
-
-        while (true) {
-          const userIds = await db.getUserIdsPaged(env.DB, batchSize, offset);
-          if (!userIds || userIds.length === 0) break;
-
-          for (const uid of userIds) {
-            let sent = false;
-            let retries = 0;
-            while (!sent && retries < 3) {
-              try {
-                await api.sendMessage(uid, broadcastText, { parse_mode: "Markdown" });
-                success++;
-                sent = true;
-              } catch (err: any) {
-                if (err?.error_code === 429) {
-                  const retryAfter = (err.parameters?.retry_after || 1) * 1000;
-                  await new Promise((resolve) => setTimeout(resolve, retryAfter + 100));
-                  retries++;
-                } else if (err?.error_code === 403 || err?.description?.includes("blocked")) {
-                  blocked++;
-                  sent = true;
-                } else {
-                  failed++;
-                  sent = true;
-                }
-              }
-            }
-            // Stay within Telegram's ~30 msg/s ceiling.
-            await new Promise((resolve) => setTimeout(resolve, 40));
-          }
-
-          offset += userIds.length;
-          if (userIds.length < batchSize) break;
-        }
-
-        await api.sendMessage(
-          adminChatId,
-          `✅ *Broadcast සාර්ථකව අවසන් විය (Finished):*\n\n` +
-            `• 📩 සාර්ථකව ලැබුණු ගණන (Delivered): *${success}*\n` +
-            `• 🚫 Bot Block කළ ගණන (Blocked): *${blocked}*\n` +
-            `• ⚠️ අසාර්ථක වූ ගණන (Failed): *${failed}*\n` +
-            `• 👥 මුළු පරිශීලකයින් (Total): *${totalUsers}*`,
-          { parse_mode: "Markdown", reply_markup: mainMenu(user.id, lang) }
-        );
-      })();
-
+    // Admin Transaction Search
+    if (state.state === "admin_tx_search" && ctx.message.text) {
+      if (!hasAdminPermission(env, adminIds, user.id, "transactions")) return;
+      const query = ctx.message.text.trim();
       await db.clearUserState(env.DB, user.id);
-      ctx.waitUntil(broadcastTask);
+      const [deps, wds] = await Promise.all([
+        db.getTransactionsFiltered(env.DB, "DEPOSIT", { status: "ALL", query, limit: 5, offset: 0 }),
+        db.getTransactionsFiltered(env.DB, "WITHDRAWAL", { status: "ALL", query, limit: 5, offset: 0 }),
+      ]);
+      const lines = [`🔎 <b>SEARCH RESULTS FOR "${escapeHtml(query)}"</b>`, "━━━━━━━━━━━━━━━━━━"];
+      if (deps.rows.length === 0 && wds.rows.length === 0) {
+        lines.push("<i>No matching deposits or withdrawals found.</i>");
+      } else {
+        for (const r of deps.rows) {
+          lines.push(`💰 DEP <b>#${r.id}</b> [${r.status}] · LKR ${Number(r.amount).toLocaleString()} · Player <code>${escapeHtml(r.player_id)}</code>`);
+        }
+        for (const r of wds.rows) {
+          lines.push(`💸 WD <b>#${r.id}</b> [${r.status}] · LKR ${Number(r.amount).toLocaleString()} · Player <code>${escapeHtml(r.player_id)}</code>`);
+        }
+      }
+      await ctx.reply(lines.join("\n"), {
+        parse_mode: "HTML",
+        reply_markup: new InlineKeyboard().text("🔎 Search Again", "admin_tx_search").text("⬅️ Admin Panel", "admin_panel"),
+      });
+      return;
+    }
+
+    // Two-Way Support Ticket User Reply
+    if (state.state === "ticket_user_reply" && ctx.message.text) {
+      const ticketId = Number(state.data?.ticketId || 0);
+      const replyText = ctx.message.text.trim();
+      await db.clearUserState(env.DB, user.id);
+      const tk = await db.getSupportTicketById(env.DB, ticketId);
+      if (!tk || Number(tk.user_id) !== user.id || !replyText) {
+        await ctx.reply("⚠️ Could not add reply to this ticket.", { reply_markup: mainMenu(user.id, lang) });
+        return;
+      }
+      await db.addSupportTicketMessage(env.DB, ticketId, "USER", user.id, replyText);
+      await renderTicketThread(ctx, ticketId, user.id, false, lang, false);
+      return;
+    }
+
+    // Two-Way Support Ticket Admin Reply
+    if (state.state === "admin_ticket_reply" && ctx.message.text) {
+      if (!hasAdminPermission(env, adminIds, user.id, "tickets")) return;
+      const ticketId = Number(state.data?.ticketId || 0);
+      const replyText = ctx.message.text.trim();
+      await db.clearUserState(env.DB, user.id);
+      const tk = await db.getSupportTicketById(env.DB, ticketId);
+      if (!tk || !replyText) {
+        await ctx.reply("⚠️ Support ticket not found.");
+        return;
+      }
+      await db.addSupportTicketMessage(env.DB, ticketId, "ADMIN", user.id, replyText);
+      const notified = await notifyUserOfSupportReply(runtime, ctx, Number(tk.user_id), ticketId, replyText);
+      await ctx.reply(
+        notified
+          ? `✅ Reply saved &amp; user notified for <b>Ticket #${ticketId}</b>.`
+          : `✅ Reply saved for <b>Ticket #${ticketId}</b>. User notification queued for retry.`,
+        {
+          parse_mode: "HTML",
+          reply_markup: new InlineKeyboard().text("📋 View Ticket", `admin_tk:view:${ticketId}`).text("🎫 Queue", "admin_tickets"),
+        }
+      );
       return;
     }
 
@@ -440,20 +575,32 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
         });
         return;
       }
+      if (state.data?.editingFromReview && state.data?.amount) {
+        const reviewDraft = {
+          ...state.data,
+          draftId: state.data?.draftId || createCashierDraftId(),
+          createdAt: Date.now(),
+          playerId,
+          editingFromReview: false,
+        };
+        await db.setUserState(env.DB, user.id, "deposit_review", reviewDraft);
+        await renderCashierReviewScreen(ctx, "DEPOSIT", reviewDraft, lang);
+        return;
+      }
       const nextState =
         state.state === "confirm_deposit_player_id"
           ? "confirm_deposit_amount"
           : "deposit_amount";
-      await db.setUserState(env.DB, user.id, nextState, { ...state.data, playerId });
+      await db.setUserState(env.DB, user.id, nextState, { ...state.data, playerId, createdAt: Date.now() });
       const { min, max } = getTransactionLimits(env);
-      await ctx.reply(dict.depositStepAmount(playerId, min, max), {
+      await ctx.reply(`STEP 4 OF 5 — AMOUNT\n\n${dict.depositStepAmount(playerId, min, max)}`, {
         parse_mode: "Markdown",
         reply_markup: quickAmountKeyboard("dep_amt", lang, min, max),
       });
       return;
     }
 
-    // Step 3: Deposit Amount Validation
+    // Step 3: Deposit Amount Validation -> Final Review (Step 5 of 5)
     if (
       (state.state === "deposit_amount" || state.state === "confirm_deposit_amount") &&
       ctx.message.text
@@ -481,8 +628,15 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
         return;
       }
 
-      const amount = validation.amount;
-      await handleDepositExecution(ctx, user, state.data, amount, lang);
+      const reviewDraft = {
+        ...state.data,
+        draftId: state.data?.draftId || createCashierDraftId(),
+        createdAt: Date.now(),
+        amount: validation.amount,
+        editingFromReview: false,
+      };
+      await db.setUserState(env.DB, user.id, "deposit_review", reviewDraft);
+      await renderCashierReviewScreen(ctx, "DEPOSIT", reviewDraft, lang);
       return;
     }
 
@@ -518,12 +672,25 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
         });
         return;
       }
+      if (state.data?.editingFromReview && state.data?.amount && state.data?.securityCode) {
+        const reviewDraft = {
+          ...state.data,
+          draftId: state.data?.draftId || createCashierDraftId(),
+          createdAt: Date.now(),
+          playerId,
+          editingFromReview: false,
+        };
+        await db.setUserState(env.DB, user.id, "withdraw_review", reviewDraft);
+        await renderCashierReviewScreen(ctx, "WITHDRAWAL", reviewDraft, lang);
+        return;
+      }
       await db.setUserState(env.DB, user.id, "withdraw_amount", {
         ...state.data,
         playerId,
+        createdAt: Date.now(),
       });
       const { min, max } = getTransactionLimits(env);
-      await ctx.reply(dict.withdrawStepAmount(playerId, min, max), {
+      await ctx.reply(`STEP 4 OF 5 — AMOUNT\n\n${dict.withdrawStepAmount(playerId, min, max)}`, {
         parse_mode: "Markdown",
         reply_markup: quickAmountKeyboard("wd_amt", lang, min, max),
       });
@@ -556,8 +723,20 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
       }
 
       const amount = validation.amount;
+      if (state.data?.editingFromReview && state.data?.securityCode) {
+        const reviewDraft = {
+          ...state.data,
+          draftId: state.data?.draftId || createCashierDraftId(),
+          createdAt: Date.now(),
+          amount,
+          editingFromReview: false,
+        };
+        await db.setUserState(env.DB, user.id, "withdraw_review", reviewDraft);
+        await renderCashierReviewScreen(ctx, "WITHDRAWAL", reviewDraft, lang);
+        return;
+      }
 
-      await db.setUserState(env.DB, user.id, "withdraw_code", { ...state.data, amount });
+      await db.setUserState(env.DB, user.id, "withdraw_code", { ...state.data, amount, createdAt: Date.now() });
       await ctx.reply(dict.withdrawStepCode(amount), {
         parse_mode: "Markdown",
         reply_markup: cancelKeyboard(lang),
@@ -565,7 +744,7 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
       return;
     }
 
-    // Step 4: Withdraw Security Code Validation
+    // Step 4: Withdraw Security Code Validation -> Final Review (Step 5 of 5)
     if (state.state === "withdraw_code" && ctx.message.text) {
       const code = ctx.message.text.trim();
       if (!code || code.length < 3 || code.length > 100) {
@@ -576,7 +755,15 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
         return;
       }
 
-      await handleWithdrawalExecution(ctx, user, state.data, code, lang);
+      const reviewDraft = {
+        ...state.data,
+        draftId: state.data?.draftId || createCashierDraftId(),
+        createdAt: Date.now(),
+        securityCode: code,
+        editingFromReview: false,
+      };
+      await db.setUserState(env.DB, user.id, "withdraw_review", reviewDraft);
+      await renderCashierReviewScreen(ctx, "WITHDRAWAL", reviewDraft, lang);
       return;
     }
 
@@ -587,7 +774,10 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
         await ctx.reply(dict.ticketInvalidSubject, { reply_markup: cancelKeyboard(lang) });
         return;
       }
-      await db.setUserState(env.DB, user.id, "ticket_message", { subject });
+      await db.setUserState(env.DB, user.id, "ticket_message", {
+        category: (state.data?.category || "GENERAL") as TicketCategory,
+        subject,
+      });
       await ctx.reply(dict.ticketAskMessage, { parse_mode: "Markdown", reply_markup: cancelKeyboard(lang) });
       return;
     }
@@ -600,11 +790,15 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
         return;
       }
       const subject = String(state.data?.subject || "General Support");
+      const category = (state.data?.category || "GENERAL") as TicketCategory;
       await db.clearUserState(env.DB, user.id);
-      const id = await db.createSupportTicket(env.DB, user.id, subject, "GENERAL", message);
+      const id = await db.createSupportTicket(env.DB, user.id, subject, category, message);
+      if (id > 0) {
+        await db.addSupportTicketMessage(env.DB, id, "USER", user.id, message).catch(() => {});
+      }
       const kb = runtime.config.whatsappUrl
-        ? appendContactButtons(new InlineKeyboard().text(dict.btnBack, "back"), lang, runtime.config)
-        : mainMenu(user.id, lang);
+        ? appendContactButtons(new InlineKeyboard().text("📋 View Ticket", `ticket:view:${id}`).row().text(dict.btnBack, "back"), lang, runtime.config)
+        : new InlineKeyboard().text("📋 View Ticket", `ticket:view:${id}`).row().text(dict.btnBack, "support_menu");
       await ctx.reply(dict.ticketCreated(id), { parse_mode: "Markdown", reply_markup: kb });
       return;
     }

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { renderPerformanceScorecardPng } from "../src/scorecardPng";
+import { renderPerformanceScorecardPng, SCORECARD_HEIGHT, SCORECARD_WIDTH } from "../src/scorecardPng";
 import type { DetailedPerformanceReport } from "../src/tipsPerformance";
 
 describe("renderPerformanceScorecardPng", () => {
-  it("renders a valid 1000x580 PNG scorecard with non-empty compressed payload", async () => {
+  it("renders a valid 1000x960 FASTCASH LK PNG scorecard with non-empty compressed payload", async () => {
     const report: DetailedPerformanceReport = {
       today: {
         label: "Today",
@@ -83,7 +83,7 @@ describe("renderPerformanceScorecardPng", () => {
     // PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A
     expect(Array.from(png.slice(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
     const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
-    expect(view.getUint32(16, false)).toBe(1000);
-    expect(view.getUint32(20, false)).toBe(580);
+    expect(view.getUint32(16, false)).toBe(SCORECARD_WIDTH);
+    expect(view.getUint32(20, false)).toBe(SCORECARD_HEIGHT);
   });
 });

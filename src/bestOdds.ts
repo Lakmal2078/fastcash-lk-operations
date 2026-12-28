@@ -1,7 +1,13 @@
 import type { Env } from "./types";
 import { fetchOddsApiJson, hasOddsApiKeys } from "./oddsKeys";
 import { canMakeOddsRequest, getMonthlyCreditSummary } from "./oddsCreditManager";
-import { escapeMarkdown } from "./utils";
+import {
+  buildValueAlertKeyboard,
+  renderMarketValueAlert,
+  resolvePublicChannelTarget,
+  sendTelegramHtmlMessage,
+  type TelegramInlineKeyboard,
+} from "./telegram/templates";
 
 const ODDS_API_BASE = "https://api.the-odds-api.com/v4";
 const MIN_VALUE_ALERT_EDGE = 0.04; // +4.0% expected value edge
@@ -16,12 +22,14 @@ export interface OddsOutcomeLike {
 
 export interface OddsMarketLike {
   key: string;
+  last_update?: string;
   outcomes: OddsOutcomeLike[];
 }
 
 export interface OddsBookmakerLike {
   key: string;
   title: string;
+  last_update?: string;
   markets: OddsMarketLike[];
 }
 
@@ -91,12 +99,6 @@ function normalizeTeamMatch(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-function resolveChannelTarget(env: Partial<Env>): string {
-  const raw = (env.TIPS_CHANNEL_ID || env.CHANNEL_USERNAME || "").trim();
-  if (!raw) return "";
-  return raw.startsWith("@") ? raw : raw.replace(/^id:\s*/i, "").trim();
-}
-
 function resolveJoinUrl(env: Partial<Env>): string | undefined {
   const url = (env.CHANNEL_URL || env.TIPS_CHANNEL_URL || "").trim();
   if (url.startsWith("http://") || url.startsWith("https://")) return url;
@@ -104,31 +106,23 @@ function resolveJoinUrl(env: Partial<Env>): string | undefined {
   return username ? `https://t.me/${username}` : undefined;
 }
 
-async function postChannelMarkdown(
+function isStaleTimestamp(iso: string | undefined, nowMs: number, maxStaleHours: number): boolean {
+  if (!iso) return false;
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return false;
+  return nowMs - ts > maxStaleHours * 3600_000;
+}
+
+async function postChannelHtml(
   env: Partial<Env>,
-  text: string,
-  buttonUrl?: string,
-  buttonText = "⚡ Compare & Bet on 1xBet"
+  html: string,
+  replyMarkup?: TelegramInlineKeyboard
 ): Promise<number | null> {
-  const chatId = resolveChannelTarget(env);
+  const chatId = resolvePublicChannelTarget(env);
   if (!env.BOT_TOKEN || !chatId) return null;
-  const payload: Record<string, unknown> = {
-    chat_id: chatId,
-    text,
-    parse_mode: "Markdown",
-    disable_web_page_preview: true,
-  };
-  if (buttonUrl && (buttonUrl.startsWith("http://") || buttonUrl.startsWith("https://"))) {
-    payload.reply_markup = { inline_keyboard: [[{ text: buttonText, url: buttonUrl }]] };
-  }
   try {
-    const resp = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = (await resp.json()) as { ok?: boolean; result?: { message_id?: number } };
-    return data?.ok ? (data.result?.message_id ?? null) : null;
+    const res = await sendTelegramHtmlMessage(env.BOT_TOKEN, chatId, html, replyMarkup);
+    return res.ok ? res.messageId : null;
   } catch {
     return null;
   }
@@ -136,23 +130,31 @@ async function postChannelMarkdown(
 
 interface ValueOpportunity {
   event: OddsEventLike;
+  market: string;
   selection: string;
   bestOdds: number;
   bestBookmaker: string;
   consensusProb: number;
   valueScore: number;
   bookmakerCount: number;
+  observedAt: string;
 }
 
-export function extractEventBestOdds(event: OddsEventLike): {
+export function extractEventBestOdds(
+  event: OddsEventLike,
+  options?: { nowMs?: number; maxStaleHours?: number }
+): {
   snapshot: Omit<BestOddsSnapshot, "prevBestHomeOdds" | "prevBestAwayOdds" | "fetchedAt">;
   bestValueOpportunity: ValueOpportunity | null;
 } {
+  const nowMs = options?.nowMs ?? Date.now();
+  const maxStaleHours = Math.max(1, options?.maxStaleHours ?? 24);
   const bookmakers: BookmakerSnapshotRow[] = [];
   const marketRows: Array<{
     bookTitle: string;
     prices: Map<string, number>;
     fair: Map<string, number>;
+    lastUpdate?: string;
   }> = [];
 
   let bestHomeOdds: number | null = null;
@@ -165,6 +167,8 @@ export function extractEventBestOdds(event: OddsEventLike): {
   for (const bm of event.bookmakers || []) {
     const h2h = (bm.markets || []).find((m) => m.key === "h2h");
     if (!h2h || !Array.isArray(h2h.outcomes) || h2h.outcomes.length === 0) continue;
+    const quoteTs = h2h.last_update || bm.last_update;
+    if (isStaleTimestamp(quoteTs, nowMs, maxStaleHours)) continue;
     const valid = h2h.outcomes
       .map((o) => ({ name: String(o.name || "").trim(), price: Number(o.price) }))
       .filter((o) => o.name && Number.isFinite(o.price) && o.price > 1.01);
@@ -210,6 +214,7 @@ export function extractEventBestOdds(event: OddsEventLike): {
         bookTitle: bm.title || bm.key,
         prices: new Map(valid.map((o) => [o.name, o.price])),
         fair: new Map(valid.map((o) => [o.name, (1 / o.price) / (overround || 1)])),
+        lastUpdate: quoteTs,
       });
     }
   }
@@ -222,8 +227,9 @@ export function extractEventBestOdds(event: OddsEventLike): {
         bookTitle: r.bookTitle,
         price: r.prices.get(selection),
         fair: r.fair.get(selection),
+        lastUpdate: r.lastUpdate,
       }))
-      .filter((e): e is { bookTitle: string; price: number; fair: number } =>
+      .filter((e): e is { bookTitle: string; price: number; fair: number; lastUpdate: string | undefined } =>
         e.price !== undefined && e.fair !== undefined
       );
 
@@ -239,12 +245,14 @@ export function extractEventBestOdds(event: OddsEventLike): {
     if (!bestOpp || valueScore > bestOpp.valueScore) {
       bestOpp = {
         event,
+        market: "h2h",
         selection,
         bestOdds: top.price,
         bestBookmaker: top.bookTitle,
         consensusProb,
         valueScore,
         bookmakerCount: entries.length,
+        observedAt: top.lastUpdate || new Date(nowMs).toISOString(),
       };
     }
   }
@@ -320,8 +328,9 @@ export async function processOddsIntelligence(
   const candidates: ValueOpportunity[] = [];
   const nowIso = new Date(now).toISOString();
 
+  const maxStaleHours = Math.max(1, Number.parseFloat(String(env.TIPS_MAX_STALE_HOURS || "24")) || 24);
   for (const event of upcomingEvents.slice(0, 60)) {
-    const { snapshot, bestValueOpportunity } = extractEventBestOdds(event);
+    const { snapshot, bestValueOpportunity } = extractEventBestOdds(event, { nowMs: now, maxStaleHours });
     if (snapshot.bookmakers.length === 0) continue;
     const prev = prevMap.get(event.id);
     const prevHome = prev?.home !== undefined && prev.home !== snapshot.bestHomeOdds ? prev.home : null;
@@ -408,18 +417,28 @@ export async function processOddsIntelligence(
   }
 
   let alertsSent = 0;
-  if (options?.dispatchValueAlerts !== false && candidates.length > 0 && env.BOT_TOKEN && resolveChannelTarget(env)) {
+  if (options?.dispatchValueAlerts !== false && candidates.length > 0 && env.BOT_TOKEN && resolvePublicChannelTarget(env)) {
     const budget = await getMonthlyCreditSummary(env);
     // Stop extra Value Alerts cleanly at >= 950 credits per credit protection spec
     if (budget.tier !== "CRITICAL_950" && budget.tier !== "HARD_STOP_1000") {
       candidates.sort((a, b) => b.valueScore - a.valueScore);
       for (const opp of candidates) {
         if (alertsSent >= MAX_VALUE_ALERTS_PER_BATCH) break;
-        const dedupKey = `${opp.event.id}:${opp.selection}`;
+        // Skip expired events or demonstrably stale quotes
+        const kickoffMs = Date.parse(opp.event.commence_time);
+        if (!Number.isFinite(kickoffMs) || kickoffMs <= now) continue;
+        if (isStaleTimestamp(opp.observedAt, now, maxStaleHours)) continue;
+
+        const dedupKey = `${opp.event.id}:${opp.market}:${opp.selection}`;
+        const legacyDedupKey = `${opp.event.id}:${opp.selection}`;
         try {
-          const existing = await env.DB.prepare(
-            `SELECT best_odds, alerted_at FROM value_odds_alerts WHERE dedup_key = ?`
-          ).bind(dedupKey).first<{ best_odds?: number; alerted_at?: string }>();
+          const existing =
+            (await env.DB.prepare(
+              `SELECT best_odds, alerted_at FROM value_odds_alerts WHERE dedup_key = ?`
+            ).bind(dedupKey).first<{ best_odds?: number; alerted_at?: string }>()) ||
+            (await env.DB.prepare(
+              `SELECT best_odds, alerted_at FROM value_odds_alerts WHERE dedup_key = ?`
+            ).bind(legacyDedupKey).first<{ best_odds?: number; alerted_at?: string }>());
 
           if (existing) {
             const ageHours = existing.alerted_at ? (now - Date.parse(existing.alerted_at)) / 3600_000 : 0;
@@ -430,22 +449,32 @@ export async function processOddsIntelligence(
             }
           }
 
-          const edgePct = (opp.valueScore * 100).toFixed(1);
-          const probPct = (opp.consensusProb * 100).toFixed(1);
-          const msg = [
-            "🔥 *VALUE ODDS ALERT (වටිනා අවස්ථාවක්)* 💎",
-            "━━━━━━━━━━━━━━━━━━━━━━━━━",
-            `🏆 *${escapeMarkdown(opp.event.sport_title || opp.event.sport_key)}*`,
-            `⚽ *${escapeMarkdown(opp.event.home_team)}* vs *${escapeMarkdown(opp.event.away_team)}*`,
-            `🎯 *Pick:* ${escapeMarkdown(opp.selection)}`,
-            `💹 *Best Odds:* *${opp.bestOdds.toFixed(2)}* (${escapeMarkdown(opp.bestBookmaker)})`,
-            `📊 *No-Vig Consensus:* ${probPct}% · *Edge:* *+${edgePct}%* (${opp.bookmakerCount} books)`,
-            "━━━━━━━━━━━━━━━━━━━━━━━━━",
-            "⚠️ _18+ පමණි. Odds වෙනස් විය හැක (Market odds fluctuate)._",
-          ].join("\n");
+          const affiliateUrl = (env.XBET_LINK || "").trim();
+          const joinUrl = resolveJoinUrl(env);
+          const hasAffiliateLink = Boolean(affiliateUrl && affiliateUrl.startsWith("http"));
+          const msgHtml = renderMarketValueAlert({
+            sportKey: opp.event.sport_key,
+            sportTitle: opp.event.sport_title || opp.event.sport_key,
+            homeTeam: opp.event.home_team,
+            awayTeam: opp.event.away_team,
+            commenceTime: opp.event.commence_time,
+            market: opp.market,
+            selection: opp.selection,
+            bestOdds: opp.bestOdds,
+            bestBookmaker: opp.bestBookmaker,
+            consensusProbability: opp.consensusProb,
+            expectedValue: opp.valueScore,
+            bookmakerCount: opp.bookmakerCount,
+            observedAt: opp.observedAt || nowIso,
+            hasAffiliateLink,
+          });
+          const kb = buildValueAlertKeyboard({
+            affiliateUrl: hasAffiliateLink ? affiliateUrl : undefined,
+            channelUrl: joinUrl,
+            bestBookmaker: opp.bestBookmaker,
+          });
 
-          const betLink = (env.XBET_LINK || "").trim() || resolveJoinUrl(env);
-          const msgId = await postChannelMarkdown(env, msg, betLink);
+          const msgId = await postChannelHtml(env, msgHtml, kb);
           if (msgId !== null) {
             alertsSent += 1;
             await env.DB.prepare(`

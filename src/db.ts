@@ -291,6 +291,27 @@ export async function clearUserState(db: D1Database, userId: number) {
 }
 
 /**
+ * Atomically transitions a user_state row from expectedState to nextState.
+ * Returns true only for the single winner in concurrent callback/click races.
+ */
+export async function claimUserStateTransition(
+  db: D1Database,
+  userId: number,
+  expectedState: string,
+  nextState: string
+): Promise<boolean> {
+  const result = await db
+    .prepare(
+      `UPDATE user_state
+       SET state = ?, updated_at = datetime('now')
+       WHERE user_id = ? AND state = ?`
+    )
+    .bind(nextState, userId, expectedState)
+    .run();
+  return (result.meta?.changes ?? 0) === 1;
+}
+
+/**
  * Remove orphaned / stale user_state rows older than maxAgeHours (default 24h).
  * Call periodically (e.g. on worker startup or cron) to prevent accumulation.
  */
@@ -1084,17 +1105,121 @@ export async function getSafetyPreferences(db: D1Database, userId: number) {
   return db.prepare(`SELECT * FROM user_safety_preferences WHERE user_id = ?`).bind(userId).first<any>();
 }
 
-export async function upsertSafetyPreferences(db: D1Database, userId: number, input: {
-  ageConfirmed?: boolean; promotionalMessages?: boolean; selfExcluded?: boolean; depositLimitLkr?: number | null;
-}) {
-  await db.prepare(
-    `INSERT INTO user_safety_preferences (user_id, age_confirmed, promotional_messages, self_excluded, deposit_limit_lkr)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET age_confirmed=excluded.age_confirmed,
-       promotional_messages=excluded.promotional_messages, self_excluded=excluded.self_excluded,
-       deposit_limit_lkr=excluded.deposit_limit_lkr, updated_at=datetime('now')`
-  ).bind(userId, input.ageConfirmed ? 1 : 0, input.promotionalMessages === false ? 0 : 1,
-    input.selfExcluded ? 1 : 0, input.depositLimitLkr ?? null).run();
+export interface SafetyPreferencesPatch {
+  ageConfirmed?: boolean;
+  ageConfirmedAt?: string | null;
+  termsAcceptedAt?: string | null;
+  onboardingCompleted?: boolean;
+  promotionalMessages?: boolean;
+  selfExcluded?: boolean;
+  coolingOffUntil?: string | null;
+  depositLimitLkr?: number | null;
+  notifyTransactions?: boolean;
+  notifySupport?: boolean;
+  notifySports?: boolean;
+}
+
+/**
+ * Partial-update safe upsert for user_safety_preferences.
+ * Never overwrites omitted fields and keeps promotional_messages default-off (0) for new rows.
+ */
+export async function upsertSafetyPreferences(db: D1Database, userId: number, input: SafetyPreferencesPatch) {
+  const existing = await getSafetyPreferences(db, userId).catch(() => null);
+  const ageConfirmed = input.ageConfirmed !== undefined ? (input.ageConfirmed ? 1 : 0) : Number(existing?.age_confirmed ?? 0);
+  const promotionalMessages =
+    input.promotionalMessages !== undefined ? (input.promotionalMessages ? 1 : 0) : Number(existing?.promotional_messages ?? 0);
+  const selfExcluded = input.selfExcluded !== undefined ? (input.selfExcluded ? 1 : 0) : Number(existing?.self_excluded ?? 0);
+  const depositLimitLkr =
+    input.depositLimitLkr !== undefined ? input.depositLimitLkr : (existing?.deposit_limit_lkr ?? null);
+  const onboardingCompleted =
+    input.onboardingCompleted !== undefined ? (input.onboardingCompleted ? 1 : 0) : Number(existing?.onboarding_completed ?? 0);
+  const ageConfirmedAt =
+    input.ageConfirmedAt !== undefined
+      ? input.ageConfirmedAt
+      : input.ageConfirmed
+      ? (existing?.age_confirmed_at ?? new Date().toISOString())
+      : (existing?.age_confirmed_at ?? null);
+  const termsAcceptedAt =
+    input.termsAcceptedAt !== undefined ? input.termsAcceptedAt : (existing?.terms_accepted_at ?? null);
+  const coolingOffUntil =
+    input.coolingOffUntil !== undefined ? input.coolingOffUntil : (existing?.cooling_off_until ?? null);
+  const notifyTransactions =
+    input.notifyTransactions !== undefined ? (input.notifyTransactions ? 1 : 0) : Number(existing?.notify_transactions ?? 1);
+  const notifySupport =
+    input.notifySupport !== undefined ? (input.notifySupport ? 1 : 0) : Number(existing?.notify_support ?? 1);
+  const notifySports =
+    input.notifySports !== undefined ? (input.notifySports ? 1 : 0) : Number(existing?.notify_sports ?? 0);
+
+  try {
+    await db
+      .prepare(
+        `INSERT INTO user_safety_preferences (
+          user_id, age_confirmed, promotional_messages, self_excluded, deposit_limit_lkr,
+          onboarding_completed, age_confirmed_at, terms_accepted_at, cooling_off_until,
+          notify_transactions, notify_support, notify_sports, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(user_id) DO UPDATE SET
+          age_confirmed = excluded.age_confirmed,
+          promotional_messages = excluded.promotional_messages,
+          self_excluded = excluded.self_excluded,
+          deposit_limit_lkr = excluded.deposit_limit_lkr,
+          onboarding_completed = excluded.onboarding_completed,
+          age_confirmed_at = excluded.age_confirmed_at,
+          terms_accepted_at = excluded.terms_accepted_at,
+          cooling_off_until = excluded.cooling_off_until,
+          notify_transactions = excluded.notify_transactions,
+          notify_support = excluded.notify_support,
+          notify_sports = excluded.notify_sports,
+          updated_at = datetime('now')`
+      )
+      .bind(
+        userId,
+        ageConfirmed,
+        promotionalMessages,
+        selfExcluded,
+        depositLimitLkr,
+        onboardingCompleted,
+        ageConfirmedAt,
+        termsAcceptedAt,
+        coolingOffUntil,
+        notifyTransactions,
+        notifySupport,
+        notifySports
+      )
+      .run();
+  } catch {
+    // Graceful fallback if migration 0021 has not yet been applied
+    await db
+      .prepare(
+        `INSERT INTO user_safety_preferences (user_id, age_confirmed, promotional_messages, self_excluded, deposit_limit_lkr)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET age_confirmed=excluded.age_confirmed,
+           promotional_messages=excluded.promotional_messages, self_excluded=excluded.self_excluded,
+           deposit_limit_lkr=excluded.deposit_limit_lkr, updated_at=datetime('now')`
+      )
+      .bind(userId, ageConfirmed, promotionalMessages, selfExcluded, depositLimitLkr)
+      .run();
+  }
+}
+
+export async function isUserRestrictedFromDeposits(
+  db: D1Database,
+  userId: number,
+  now = new Date()
+): Promise<{ restricted: boolean; reason?: "self_excluded" | "cooling_off"; until?: string | null }> {
+  const prefs = await getSafetyPreferences(db, userId).catch(() => null);
+  if (!prefs) return { restricted: false };
+  if (Number(prefs.self_excluded || 0) === 1) {
+    return { restricted: true, reason: "self_excluded", until: null };
+  }
+  if (prefs.cooling_off_until) {
+    const untilMs = Date.parse(String(prefs.cooling_off_until));
+    if (Number.isFinite(untilMs) && untilMs > now.getTime()) {
+      return { restricted: true, reason: "cooling_off", until: String(prefs.cooling_off_until) };
+    }
+  }
+  return { restricted: false };
 }
 
 export async function createOperationalAlert(db: D1Database, alertType: string, severity: "INFO" | "WARNING" | "CRITICAL", message: string) {
@@ -1241,15 +1366,73 @@ export async function saveTrackedChannelInvite(
 }
 
 /**
- * Atomically claims a Telegram update_id. Returns false if already processed.
+ * Atomically claims a Telegram update_id with PROCESSING/COMPLETED/FAILED recovery semantics.
+ * - First delivery inserts status='PROCESSING' with a 60s lease.
+ * - Duplicate delivery while COMPLETED or actively PROCESSING returns false.
+ * - Retried delivery after FAILED or an expired PROCESSING lease is safely reclaimed.
  */
 export async function claimTelegramUpdate(database: D1Database, updateId: number): Promise<boolean> {
   if (!Number.isFinite(updateId)) return true;
-  const res = await database
-    .prepare("INSERT OR IGNORE INTO processed_telegram_updates (update_id) VALUES (?)")
+  try {
+    const inserted = await database
+      .prepare(
+        `INSERT OR IGNORE INTO processed_telegram_updates (update_id, status, lease_expires_at)
+         VALUES (?, 'PROCESSING', datetime('now', '+60 seconds'))`
+      )
+      .bind(updateId)
+      .run();
+    if (Number(inserted?.meta?.changes ?? 0) > 0) return true;
+
+    const reclaimed = await database
+      .prepare(
+        `UPDATE processed_telegram_updates
+         SET status = 'PROCESSING',
+             lease_expires_at = datetime('now', '+60 seconds'),
+             error = NULL,
+             processed_at = CURRENT_TIMESTAMP
+         WHERE update_id = ?
+           AND (
+             status = 'FAILED'
+             OR (status = 'PROCESSING' AND lease_expires_at IS NOT NULL AND lease_expires_at <= datetime('now'))
+           )`
+      )
+      .bind(updateId)
+      .run();
+    return Number(reclaimed?.meta?.changes ?? 0) > 0;
+  } catch {
+    // Graceful fallback if migration 0021 columns do not yet exist
+    const res = await database
+      .prepare("INSERT OR IGNORE INTO processed_telegram_updates (update_id) VALUES (?)")
+      .bind(updateId)
+      .run();
+    return Number(res?.meta?.changes ?? 1) > 0;
+  }
+}
+
+export async function completeTelegramUpdate(database: D1Database, updateId: number): Promise<void> {
+  if (!Number.isFinite(updateId)) return;
+  await database
+    .prepare(
+      `UPDATE processed_telegram_updates
+       SET status = 'COMPLETED', lease_expires_at = NULL, error = NULL
+       WHERE update_id = ?`
+    )
     .bind(updateId)
-    .run();
-  return Number(res?.meta?.changes ?? 1) > 0;
+    .run()
+    .catch(() => {});
+}
+
+export async function failTelegramUpdate(database: D1Database, updateId: number, errorMessage: string): Promise<void> {
+  if (!Number.isFinite(updateId)) return;
+  await database
+    .prepare(
+      `UPDATE processed_telegram_updates
+       SET status = 'FAILED', lease_expires_at = NULL, error = ?
+       WHERE update_id = ?`
+    )
+    .bind(String(errorMessage || "handler_error").slice(0, 300), updateId)
+    .run()
+    .catch(() => {});
 }
 
 export async function cleanupOldProcessedUpdates(database: D1Database, maxAgeDays = 7): Promise<number> {
@@ -1259,4 +1442,435 @@ export async function cleanupOldProcessedUpdates(database: D1Database, maxAgeDay
     .bind(safeDays)
     .run();
   return Number(res?.meta?.changes || 0);
+}
+
+/* ============================================================
+ * Transaction Tracker, Admin Pagination & Rejection Reasons
+ * ============================================================ */
+
+export async function setTransactionRejectionReason(
+  database: D1Database,
+  kind: "DEPOSIT" | "WITHDRAWAL",
+  id: number,
+  reason: string
+): Promise<void> {
+  const table = kind === "DEPOSIT" ? "deposits" : "withdrawals";
+  await database
+    .prepare(`UPDATE ${table} SET rejection_reason = ? WHERE id = ?`)
+    .bind(reason.trim().slice(0, 300), id)
+    .run()
+    .catch(() => {});
+}
+
+export async function getUserTransactionForTracking(
+  database: D1Database,
+  userId: number,
+  txId: number
+): Promise<{ kind: "DEPOSIT" | "WITHDRAWAL"; row: any } | null> {
+  const [dep, wd] = await Promise.all([
+    database
+      .prepare(`SELECT * FROM deposits WHERE id = ? AND user_id = ? AND deleted_at IS NULL`)
+      .bind(txId, userId)
+      .first<any>(),
+    database
+      .prepare(`SELECT * FROM withdrawals WHERE id = ? AND user_id = ? AND deleted_at IS NULL`)
+      .bind(txId, userId)
+      .first<any>(),
+  ]);
+  if (dep) return { kind: "DEPOSIT", row: mapDepositRow(dep) };
+  if (wd) return { kind: "WITHDRAWAL", row: mapWithdrawalRow(wd) };
+  return null;
+}
+
+export async function getTransactionsFiltered(
+  database: D1Database,
+  kind: "DEPOSIT" | "WITHDRAWAL",
+  options: { status?: "ALL" | "PENDING" | "APPROVED" | "REJECTED"; query?: string; limit?: number; offset?: number } = {}
+): Promise<{ rows: any[]; total: number }> {
+  const table = kind === "DEPOSIT" ? "deposits" : "withdrawals";
+  const limit = Math.max(1, Math.min(options.limit ?? 5, 25));
+  const offset = Math.max(0, options.offset ?? 0);
+  const where: string[] = ["deleted_at IS NULL"];
+  const params: unknown[] = [];
+
+  if (options.status && options.status !== "ALL") {
+    where.push("status = ?");
+    params.push(options.status);
+  }
+  const q = (options.query || "").trim();
+  if (q) {
+    if (/^\d+$/.test(q)) {
+      where.push("(id = ? OR user_id = ? OR player_id LIKE ?)");
+      params.push(Number(q), Number(q), `%${q}%`);
+    } else {
+      where.push("(LOWER(COALESCE(username, '')) LIKE ? OR LOWER(COALESCE(player_id, '')) LIKE ?)");
+      const like = `%${q.toLowerCase()}%`;
+      params.push(like, like);
+    }
+  }
+
+  const whereSql = where.join(" AND ");
+  const [countRow, listRes] = await Promise.all([
+    database.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE ${whereSql}`).bind(...params).first<{ count: number }>(),
+    database
+      .prepare(`SELECT * FROM ${table} WHERE ${whereSql} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
+      .bind(...params, limit, offset)
+      .all<any>(),
+  ]);
+
+  const mapper = kind === "DEPOSIT" ? mapDepositRow : mapWithdrawalRow;
+  return {
+    rows: (listRes.results || []).map((r) => mapper(r)!),
+    total: Number(countRow?.count || 0),
+  };
+}
+
+/* ============================================================
+ * Two-Way Support Ticket Threads
+ * ============================================================ */
+
+export async function getSupportTicketById(database: D1Database, id: number): Promise<any | null> {
+  return database.prepare(`SELECT * FROM support_tickets WHERE id = ?`).bind(id).first<any>();
+}
+
+export async function getUserSupportTickets(database: D1Database, userId: number, limit = 10): Promise<any[]> {
+  const res = await database
+    .prepare(`SELECT * FROM support_tickets WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?`)
+    .bind(userId, Math.max(1, Math.min(limit, 30)))
+    .all<any>();
+  return res.results || [];
+}
+
+export async function addSupportTicketMessage(
+  database: D1Database,
+  ticketId: number,
+  senderRole: "USER" | "ADMIN",
+  senderId: number,
+  message: string,
+  attachmentR2Url: string | null = null
+): Promise<void> {
+  const cleanMsg = message.trim().slice(0, 4000);
+  await database
+    .prepare(
+      `INSERT INTO support_ticket_messages (ticket_id, sender_role, sender_id, message, attachment_r2_url)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .bind(ticketId, senderRole, senderId, cleanMsg, attachmentR2Url)
+    .run();
+  const nextStatus = senderRole === "ADMIN" ? "PENDING" : "OPEN";
+  await database
+    .prepare(
+      `UPDATE support_tickets
+       SET status = ?, admin_reply = CASE WHEN ? = 'ADMIN' THEN ? ELSE admin_reply END,
+           assigned_admin_id = CASE WHEN ? = 'ADMIN' THEN ? ELSE assigned_admin_id END,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    )
+    .bind(nextStatus, senderRole, cleanMsg, senderRole, senderId, ticketId)
+    .run();
+}
+
+export async function getSupportTicketMessages(database: D1Database, ticketId: number, limit = 20): Promise<any[]> {
+  try {
+    const res = await database
+      .prepare(
+        `SELECT * FROM support_ticket_messages WHERE ticket_id = ? ORDER BY created_at ASC, id ASC LIMIT ?`
+      )
+      .bind(ticketId, Math.max(1, Math.min(limit, 50)))
+      .all<any>();
+    return res.results || [];
+  } catch {
+    return [];
+  }
+}
+
+export async function setSupportTicketStatus(
+  database: D1Database,
+  ticketId: number,
+  status: "OPEN" | "PENDING" | "CLOSED"
+): Promise<boolean> {
+  try {
+    const res = await database
+      .prepare(
+        `UPDATE support_tickets
+         SET status = ?, closed_at = CASE WHEN ? = 'CLOSED' THEN datetime('now') ELSE NULL END, updated_at = datetime('now')
+         WHERE id = ?`
+      )
+      .bind(status, status, ticketId)
+      .run();
+    return Boolean(res.success && (res.meta?.changes ?? 1) > 0);
+  } catch {
+    const res = await database
+      .prepare(`UPDATE support_tickets SET status = ?, updated_at = datetime('now') WHERE id = ?`)
+      .bind(status, ticketId)
+      .run();
+    return Boolean(res.success && (res.meta?.changes ?? 1) > 0);
+  }
+}
+
+/* ============================================================
+ * Persistent Notification Delivery Retry Queue
+ * ============================================================ */
+
+export async function enqueueNotificationDelivery(
+  database: D1Database,
+  input: {
+    userId: number;
+    category: "TRANSACTION" | "SUPPORT" | "SPORTS" | "SYSTEM";
+    referenceType?: string;
+    referenceId?: number;
+    payloadHtml: string;
+    lastError?: string;
+    retryAfterSec?: number;
+  }
+): Promise<number> {
+  const delaySec = Math.max(15, Math.min(input.retryAfterSec ?? 60, 3600));
+  try {
+    const row = await database
+      .prepare(
+        `INSERT INTO notification_deliveries (
+          user_id, category, reference_type, reference_id, payload_html, status, attempts, next_retry_at, last_error
+        ) VALUES (?, ?, ?, ?, ?, 'FAILED', 1, datetime('now', '+' || ? || ' seconds'), ?)
+        RETURNING id`
+      )
+      .bind(
+        input.userId,
+        input.category,
+        input.referenceType ?? null,
+        input.referenceId ?? null,
+        input.payloadHtml.slice(0, 4096),
+        delaySec,
+        (input.lastError || "delivery_failed").slice(0, 300)
+      )
+      .first<{ id: number }>();
+    return Number(row?.id || 0);
+  } catch {
+    return 0;
+  }
+}
+
+export async function getPendingNotificationDeliveries(database: D1Database, limit = 15): Promise<any[]> {
+  try {
+    const res = await database
+      .prepare(
+        `SELECT * FROM notification_deliveries
+         WHERE status IN ('PENDING', 'FAILED')
+           AND attempts < 5
+           AND (next_retry_at IS NULL OR datetime(next_retry_at) <= datetime('now'))
+         ORDER BY created_at ASC
+         LIMIT ?`
+      )
+      .bind(Math.max(1, Math.min(limit, 50)))
+      .all<any>();
+    return res.results || [];
+  } catch {
+    return [];
+  }
+}
+
+export async function markNotificationDeliveryResult(
+  database: D1Database,
+  id: number,
+  status: "SENT" | "FAILED" | "BLOCKED",
+  errorMessage?: string | null,
+  retryAfterSec?: number
+): Promise<void> {
+  const delaySec = Math.max(30, Math.min(retryAfterSec ?? 300, 3600));
+  await database
+    .prepare(
+      `UPDATE notification_deliveries
+       SET status = ?,
+           attempts = attempts + 1,
+           last_error = ?,
+           next_retry_at = CASE WHEN ? = 'FAILED' THEN datetime('now', '+' || ? || ' seconds') ELSE NULL END,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    )
+    .bind(status, errorMessage ? errorMessage.slice(0, 300) : null, status, delaySec, id)
+    .run()
+    .catch(() => {});
+}
+
+export async function getOperationalQueueCounts(database: D1Database): Promise<{
+  openTickets: number;
+  failedNotifications: number;
+  pendingBroadcastJobs: number;
+}> {
+  const [tickets, notifs, broadcasts] = await Promise.all([
+    database.prepare(`SELECT COUNT(*) AS count FROM support_tickets WHERE status IN ('OPEN', 'PENDING')`).first<{ count: number }>().catch(() => ({ count: 0 })),
+    database.prepare(`SELECT COUNT(*) AS count FROM notification_deliveries WHERE status IN ('PENDING', 'FAILED') AND attempts < 5`).first<{ count: number }>().catch(() => ({ count: 0 })),
+    database.prepare(`SELECT COUNT(*) AS count FROM broadcast_jobs WHERE status IN ('QUEUED', 'PROCESSING')`).first<{ count: number }>().catch(() => ({ count: 0 })),
+  ]);
+  return {
+    openTickets: Number(tickets?.count || 0),
+    failedNotifications: Number(notifs?.count || 0),
+    pendingBroadcastJobs: Number(broadcasts?.count || 0),
+  };
+}
+
+/* ============================================================
+ * Durable D1 Broadcast System 2.0
+ * ============================================================ */
+
+export async function getEligibleBroadcastUserIds(
+  database: D1Database,
+  category: "PROMOTIONAL" | "SERVICE" | "SPORTS"
+): Promise<{ eligible: number[]; skipped: number }> {
+  const allUsers = (
+    await database.prepare(`SELECT user_id FROM users ORDER BY user_id ASC`).all<{ user_id: number }>()
+  ).results || [];
+
+  const prefMap = new Map<number, any>();
+  try {
+    const prefs = (
+      await database.prepare(`SELECT * FROM user_safety_preferences`).all<any>()
+    ).results || [];
+    for (const p of prefs) prefMap.set(Number(p.user_id), p);
+  } catch {
+    // fallback if table empty
+  }
+
+  const eligible: number[] = [];
+  let skipped = 0;
+
+  for (const u of allUsers) {
+    const uid = Number(u.user_id);
+    const pref = prefMap.get(uid);
+    const isSelfExcluded = Number(pref?.self_excluded || 0) === 1;
+    if (category === "PROMOTIONAL") {
+      // Promotional broadcasts require explicit opt-in (promotional_messages = 1) and must never go to self-excluded users.
+      if (isSelfExcluded || Number(pref?.promotional_messages ?? 0) !== 1) {
+        skipped++;
+        continue;
+      }
+    } else if (category === "SPORTS") {
+      if (isSelfExcluded || Number(pref?.notify_sports ?? 0) !== 1) {
+        skipped++;
+        continue;
+      }
+    }
+    eligible.push(uid);
+  }
+
+  return { eligible, skipped };
+}
+
+export async function createBroadcastJob(
+  database: D1Database,
+  input: {
+    title: string;
+    messageHtml: string;
+    category: "PROMOTIONAL" | "SERVICE" | "SPORTS";
+    createdBy: number;
+  }
+): Promise<{ jobId: number; totalRecipients: number; skippedCount: number }> {
+  const { eligible, skipped } = await getEligibleBroadcastUserIds(database, input.category);
+  const initialStatus = eligible.length === 0 ? "COMPLETED" : "QUEUED";
+
+  const jobRow = await database
+    .prepare(
+      `INSERT INTO broadcast_jobs (title, message_html, category, status, total_recipients, skipped_count, created_by, completed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'COMPLETED' THEN datetime('now') ELSE NULL END)
+       RETURNING id`
+    )
+    .bind(
+      input.title.trim().slice(0, 120),
+      input.messageHtml.slice(0, 4096),
+      input.category,
+      initialStatus,
+      eligible.length,
+      skipped,
+      input.createdBy,
+      initialStatus
+    )
+    .first<{ id: number }>();
+
+  const jobId = Number(jobRow?.id || 0);
+  if (jobId > 0 && eligible.length > 0) {
+    const BATCH = 50;
+    for (let i = 0; i < eligible.length; i += BATCH) {
+      const slice = eligible.slice(i, i + BATCH);
+      const stmts = slice.map((uid) =>
+        database
+          .prepare(`INSERT OR IGNORE INTO broadcast_deliveries (job_id, user_id, status) VALUES (?, ?, 'PENDING')`)
+          .bind(jobId, uid)
+      );
+      if (typeof database.batch === "function") {
+        await database.batch(stmts);
+      } else {
+        for (const s of stmts) await s.run();
+      }
+    }
+  }
+
+  return { jobId, totalRecipients: eligible.length, skippedCount: skipped };
+}
+
+export async function getBroadcastJob(database: D1Database, jobId: number): Promise<any | null> {
+  return database.prepare(`SELECT * FROM broadcast_jobs WHERE id = ?`).bind(jobId).first<any>();
+}
+
+export async function listBroadcastJobs(database: D1Database, limit = 10): Promise<any[]> {
+  try {
+    const res = await database
+      .prepare(`SELECT * FROM broadcast_jobs ORDER BY id DESC LIMIT ?`)
+      .bind(Math.max(1, Math.min(limit, 30)))
+      .all<any>();
+    return res.results || [];
+  } catch {
+    return [];
+  }
+}
+
+export async function updateBroadcastJobStatus(
+  database: D1Database,
+  jobId: number,
+  status: "QUEUED" | "PROCESSING" | "PAUSED" | "COMPLETED" | "CANCELLED"
+): Promise<boolean> {
+  const res = await database
+    .prepare(
+      `UPDATE broadcast_jobs
+       SET status = ?,
+           completed_at = CASE WHEN ? IN ('COMPLETED', 'CANCELLED') THEN COALESCE(completed_at, datetime('now')) ELSE completed_at END,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    )
+    .bind(status, status, jobId)
+    .run();
+  return Boolean(res.success && (res.meta?.changes ?? 0) > 0);
+}
+
+export async function refreshBroadcastJobCounts(database: D1Database, jobId: number): Promise<any | null> {
+  const counts = await database
+    .prepare(
+      `SELECT
+        SUM(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END) AS sent_count,
+        SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed_count,
+        SUM(CASE WHEN status = 'BLOCKED' THEN 1 ELSE 0 END) AS blocked_count,
+        SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) AS pending_count,
+        SUM(CASE WHEN status = 'FAILED' AND attempts < 3 THEN 1 ELSE 0 END) AS retryable_count
+       FROM broadcast_deliveries
+       WHERE job_id = ?`
+    )
+    .bind(jobId)
+    .first<any>();
+
+  const sent = Number(counts?.sent_count || 0);
+  const failed = Number(counts?.failed_count || 0);
+  const blocked = Number(counts?.blocked_count || 0);
+  const remaining = Number(counts?.pending_count || 0) + Number(counts?.retryable_count || 0);
+
+  await database
+    .prepare(
+      `UPDATE broadcast_jobs
+       SET sent_count = ?, failed_count = ?, blocked_count = ?,
+           status = CASE WHEN status IN ('QUEUED', 'PROCESSING') AND ? = 0 THEN 'COMPLETED' ELSE status END,
+           completed_at = CASE WHEN status IN ('QUEUED', 'PROCESSING') AND ? = 0 THEN datetime('now') ELSE completed_at END,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    )
+    .bind(sent, failed, blocked, remaining, remaining, jobId)
+    .run();
+
+  return getBroadcastJob(database, jobId);
 }

@@ -2,7 +2,13 @@ import type { Env } from "./types";
 import { fetchOddsApiJson, hasOddsApiKeys } from "./oddsKeys";
 import { canMakeOddsRequest } from "./oddsCreditManager";
 import type { OddsScoreEvent } from "./tipsSettlement";
-import { escapeMarkdown } from "./utils";
+import {
+  computeLiveScoreContentKey,
+  editTelegramHtmlMessage,
+  renderLiveMatchCentre,
+  resolvePublicChannelTarget,
+  sendTelegramHtmlMessage,
+} from "./telegram/templates";
 
 const ODDS_API_BASE = "https://api.the-odds-api.com/v4";
 
@@ -26,6 +32,13 @@ function normalizeTeam(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "").trim();
 }
 
+function cleanScoreValue(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed || trimmed.toLowerCase() === "null" || trimmed.toLowerCase() === "undefined") return null;
+  return trimmed;
+}
+
 function extractHomeAwayScores(event: OddsScoreEvent): { scoreHome: string | null; scoreAway: string | null } {
   if (!Array.isArray(event.scores) || event.scores.length < 2) {
     return { scoreHome: null, scoreAway: null };
@@ -36,12 +49,12 @@ function extractHomeAwayScores(event: OddsScoreEvent): { scoreHome: string | nul
   let scoreAway: string | null = null;
   for (const s of event.scores) {
     const n = normalizeTeam(s.name || "");
-    if (n && n === normHome) scoreHome = String(s.score);
-    else if (n && n === normAway) scoreAway = String(s.score);
+    if (n && n === normHome) scoreHome = cleanScoreValue(s.score);
+    else if (n && n === normAway) scoreAway = cleanScoreValue(s.score);
   }
   if (scoreHome === null && scoreAway === null && event.scores.length >= 2) {
-    scoreHome = String(event.scores[0]?.score ?? "");
-    scoreAway = String(event.scores[1]?.score ?? "");
+    scoreHome = cleanScoreValue(event.scores[0]?.score);
+    scoreAway = cleanScoreValue(event.scores[1]?.score);
   }
   return { scoreHome, scoreAway };
 }
@@ -68,10 +81,16 @@ export async function upsertLiveScoreEvents(
     const kickoffMs = ev.commence_time ? Date.parse(ev.commence_time) : NaN;
     const started = Number.isFinite(kickoffMs) ? kickoffMs <= nowMs : Boolean(scoreHome !== null || ev.completed);
     const completed = ev.completed ? 1 : 0;
-    const isLive = !completed && started ? 1 : 0;
-    const statusText = completed
+    const rawStatus = String(ev.status || "").trim();
+    const isSpecialStatus = /postpon|cancel|suspend|abandon|interrupt/i.test(rawStatus) || Boolean(ev.cancelled);
+    const isLive = !completed && !isSpecialStatus && started ? 1 : 0;
+    const statusText = ev.cancelled
+      ? "CANCELLED"
+      : isSpecialStatus
+      ? rawStatus.toUpperCase()
+      : completed
       ? "FT"
-      : (ev.status || (isLive ? "LIVE" : "UPCOMING"));
+      : rawStatus || (isLive ? "LIVE" : "UPCOMING");
 
     statements.push(
       env.DB.prepare(`
@@ -121,31 +140,55 @@ export async function upsertLiveScoreEvents(
   return saved;
 }
 
-function resolveChannelTarget(env: Partial<Env>): string {
-  const raw = (env.TIPS_CHANNEL_ID || env.CHANNEL_USERNAME || "").trim();
-  if (!raw) return "";
-  return raw.startsWith("@") ? raw : raw.replace(/^id:\s*/i, "").trim();
+function parsePersistedLiveTracking(row: Record<string, unknown>): {
+  messageId: number | null;
+  contentKey: string;
+} {
+  const colMsgId = row.telegram_message_id != null ? Number(row.telegram_message_id) : NaN;
+  const colHash = row.last_rendered_hash ? String(row.last_rendered_hash) : "";
+  const legacy = row.last_notified_score ? String(row.last_notified_score) : "";
+
+  if (Number.isSafeInteger(colMsgId) && colMsgId > 0) {
+    return { messageId: colMsgId, contentKey: colHash || legacy };
+  }
+
+  // Backwards-compatible fallback encoded in last_notified_score when migration 0020 is absent
+  const v2Match = legacy.match(/^v2\|msg=(\d*)\|sig=(.*)$/);
+  if (v2Match) {
+    const parsedId = v2Match[1] ? Number(v2Match[1]) : NaN;
+    return {
+      messageId: Number.isSafeInteger(parsedId) && parsedId > 0 ? parsedId : null,
+      contentKey: v2Match[2] || "",
+    };
+  }
+
+  return { messageId: null, contentKey: colHash || legacy };
 }
 
-async function sendChannelScoreNotification(env: Partial<Env>, text: string): Promise<boolean> {
-  const chatId = resolveChannelTarget(env);
-  if (!env.BOT_TOKEN || !chatId) return false;
+function encodeLiveTrackingFallback(messageId: number | null, contentKey: string): string {
+  return `v2|msg=${messageId && messageId > 0 ? messageId : ""}|sig=${contentKey}`;
+}
+
+async function persistLiveMessageTracking(
+  env: Partial<Env>,
+  eventId: string,
+  messageId: number | null,
+  contentKey: string
+): Promise<void> {
+  if (!env.DB || typeof env.DB.prepare !== "function") return;
+  const encoded = encodeLiveTrackingFallback(messageId, contentKey);
   try {
-    const resp = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        parse_mode: "Markdown",
-        disable_web_page_preview: true,
-      }),
-    });
-    const data = (await resp.json()) as { ok?: boolean };
-    return Boolean(data?.ok);
+    // Primary update with migration 0020 columns
+    const res = await env.DB.prepare(
+      `UPDATE live_score_cache SET telegram_message_id = ?, last_rendered_hash = ?, last_notified_score = ? WHERE event_id = ?`
+    ).bind(messageId, contentKey, encoded, eventId).run();
+    if ((res.meta?.changes ?? 0) > 0) return;
   } catch {
-    return false;
+    // Fall through to legacy column-only update
   }
+  await env.DB.prepare(
+    `UPDATE live_score_cache SET last_notified_score = ? WHERE event_id = ?`
+  ).bind(encoded, eventId).run().catch(() => {});
 }
 
 /**
@@ -259,51 +302,100 @@ export async function updateLiveScoresForActiveTips(
     }
   }
 
-  // Compare latest cached scores with last_notified_score to emit clean deduplicated updates
+  // Compare latest cached scores with persisted message ID & rendered content key:
+  // maintain ONE live score message per active event, editing in place on score/status changes.
   let channelNotifications = 0;
-  try {
-    const placeholders = [...trackedIds].map(() => "?").join(",");
-    const cached = (await env.DB.prepare(
-      `SELECT event_id, sport_title, home_team, away_team, score_home, score_away, completed, status_text, last_notified_score
-       FROM live_score_cache
-       WHERE event_id IN (${placeholders})
-         AND score_home IS NOT NULL AND score_away IS NOT NULL`
-    ).bind(...trackedIds).all<Record<string, unknown>>()).results || [];
-
-    const changedLines: string[] = [];
-    const ackUpdates: any[] = [];
-    for (const row of cached) {
-      const scoreSig = `${row.completed ? "FT" : "LIVE"}:${row.score_home}-${row.score_away}`;
-      if (String(row.last_notified_score || "") === scoreSig) continue;
-
-      const statusBadge = Number(row.completed) === 1 ? "🏁 *FT*" : "🔴 *LIVE*";
-      changedLines.push(
-        `${statusBadge} (${escapeMarkdown(String(row.sport_title || "Sports"))})\n` +
-        `*${escapeMarkdown(String(row.home_team))}*  ${row.score_home} - ${row.score_away}  *${escapeMarkdown(String(row.away_team))}*`
-      );
-      ackUpdates.push(
-        env.DB.prepare(
-          `UPDATE live_score_cache SET last_notified_score = ? WHERE event_id = ?`
-        ).bind(scoreSig, String(row.event_id))
-      );
-    }
-
-    if (changedLines.length > 0 && env.BOT_TOKEN && resolveChannelTarget(env)) {
-      const message = [
-        "📡 *LIVE SCORE UPDATE (සජීවී ලකුණු)* ⚽",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━",
-        changedLines.join("\n\n"),
-        "━━━━━━━━━━━━━━━━━━━━━━━━━",
-        "ℹ️ _Hourly score tracker for active daily tips._",
-      ].join("\n");
-      const sent = await sendChannelScoreNotification(env, message);
-      if (sent) {
-        channelNotifications = changedLines.length;
-        await env.DB.batch(ackUpdates);
+  const chatId = resolvePublicChannelTarget(env);
+  if (env.BOT_TOKEN && chatId) {
+    try {
+      const placeholders = [...trackedIds].map(() => "?").join(",");
+      let cached: Record<string, unknown>[] = [];
+      try {
+        cached = (await env.DB.prepare(
+          `SELECT event_id, sport_key, sport_title, home_team, away_team, score_home, score_away,
+                  completed, status_text, last_notified_score, telegram_message_id, last_rendered_hash
+           FROM live_score_cache
+           WHERE event_id IN (${placeholders})`
+        ).bind(...trackedIds).all<Record<string, unknown>>()).results || [];
+      } catch {
+        cached = (await env.DB.prepare(
+          `SELECT event_id, sport_key, sport_title, home_team, away_team, score_home, score_away,
+                  completed, status_text, last_notified_score
+           FROM live_score_cache
+           WHERE event_id IN (${placeholders})`
+        ).bind(...trackedIds).all<Record<string, unknown>>()).results || [];
       }
+
+      const checkedAt = new Date();
+      for (const row of cached) {
+        const eventId = String(row.event_id || "");
+        if (!eventId) continue;
+
+        const scoreHome = cleanScoreValue(row.score_home);
+        const scoreAway = cleanScoreValue(row.score_away);
+        const completed = Number(row.completed) === 1;
+        const statusText = String(row.status_text || (completed ? "FT" : "LIVE"));
+        const isSpecialStatus = /postpon|cancel|suspend|abandon|interrupt/i.test(statusText);
+
+        // Do not emit premature live cards for upcoming matches with no scores yet
+        if (scoreHome === null && scoreAway === null && !completed && !isSpecialStatus) {
+          continue;
+        }
+
+        const contentKey = computeLiveScoreContentKey({
+          sportKey: String(row.sport_key || ""),
+          sportTitle: String(row.sport_title || ""),
+          homeTeam: String(row.home_team || ""),
+          awayTeam: String(row.away_team || ""),
+          scoreHome,
+          scoreAway,
+          completed,
+          statusText,
+        });
+
+        const persisted = parsePersistedLiveTracking(row);
+        if (persisted.contentKey === contentKey) {
+          continue;
+        }
+
+        const html = renderLiveMatchCentre({
+          sportKey: String(row.sport_key || ""),
+          sportTitle: String(row.sport_title || ""),
+          homeTeam: String(row.home_team || ""),
+          awayTeam: String(row.away_team || ""),
+          scoreHome,
+          scoreAway,
+          completed,
+          statusText,
+          checkedAt,
+        });
+
+        if (persisted.messageId) {
+          const edited = await editTelegramHtmlMessage(env.BOT_TOKEN, chatId, persisted.messageId, html);
+          if (edited.ok) {
+            await persistLiveMessageTracking(env, eventId, persisted.messageId, contentKey);
+            if (!edited.notModified) {
+              channelNotifications += 1;
+            }
+            continue;
+          }
+          if (!edited.uneditable) {
+            // Transient network/API error: do not send a duplicate replacement message
+            console.warn(`[LiveScores] Transient edit failure for ${eventId}: ${edited.description}`);
+            continue;
+          }
+          // Original message was deleted or cannot be edited -> send one replacement and persist new ID
+        }
+
+        const sent = await sendTelegramHtmlMessage(env.BOT_TOKEN, chatId, html);
+        if (sent.ok) {
+          await persistLiveMessageTracking(env, eventId, sent.messageId, contentKey);
+          channelNotifications += 1;
+        }
+      }
+    } catch (err) {
+      console.warn("[LiveScores] Channel notification check failed:", err instanceof Error ? err.message : err);
     }
-  } catch (err) {
-    console.warn("[LiveScores] Channel notification check failed:", err instanceof Error ? err.message : err);
   }
 
   return { trackedMatches: tracked.length, sportsFetched, channelNotifications };
