@@ -212,6 +212,8 @@ export function settingsSubmenuKeyboard(lang: Language, env: Env): InlineKeyboar
 
 export function createMainMenu(env: Env, adminIds: Set<number>, config: ContactConfig) {
   const mainMenuChannelUrl = normalizeChannelUrl(env.CHANNEL_URL, env.CHANNEL_USERNAME) || "";
+  const rawBase = (env.PUBLIC_BASE_URL || "").trim().replace(/\/$/, "");
+  const miniAppUrl = rawBase.startsWith("https://") ? `${rawBase}/miniapp` : "";
   return function mainMenu(userId: number, lang: Language) {
     const dict = t(lang);
     const cashierLabel = lang === "en" ? "💳 Cashier Centre" : lang === "ta" ? "💳 பண மையம்" : "💳 Cashier Centre";
@@ -220,6 +222,7 @@ export function createMainMenu(env: Env, adminIds: Set<number>, config: ContactC
     const supportLabel = lang === "en" ? "🎧 Help & Support" : lang === "ta" ? "🎧 உதவி & ஆதரவு" : "🎧 උදව් සහ සහාය";
     const safetyLabel = lang === "en" ? "🛡️ Safety & Privacy" : lang === "ta" ? "🛡️ பாதுகாப்பு" : "🛡️ ආරක්ෂාව";
     const settingsLabel = lang === "en" ? "⚙️ Settings" : lang === "ta" ? "⚙️ அமைப்புகள்" : "⚙️ සැකසුම්";
+    const miniAppLabel = lang === "en" ? "📱 Open Mini App" : lang === "ta" ? "📱 Mini App திறக்கவும்" : "📱 Mini App විවෘත කරන්න";
 
     // Clean category-based Main Menu
     const kb = new InlineKeyboard()
@@ -231,6 +234,10 @@ export function createMainMenu(env: Env, adminIds: Set<number>, config: ContactC
       .row()
       .text(safetyLabel, "safety_menu")
       .text(settingsLabel, "menu_cat:settings");
+
+    if (miniAppUrl) {
+      kb.row().webApp(miniAppLabel, miniAppUrl);
+    }
 
     if (mainMenuChannelUrl.startsWith("http")) {
       kb.row().url(dict.btnOfficialChannel, mainMenuChannelUrl);

@@ -286,4 +286,39 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
     // Viewing /safety NEVER auto-confirms age; user must explicitly confirm via button
     await renderSafetyAndNotificationsPanel(ctx, user.id, lang, false);
   });
+
+  // ========== /app command (FAST X CASH Telegram Mini App launcher) ==========
+  bot.command("app", async (ctx) => {
+    const user = ctx.from;
+    if (!user) return;
+    const lang = await getUserLang(env.DB, user.id);
+    const base = (env.PUBLIC_BASE_URL || "").trim().replace(/\/$/, "");
+    if (!base.startsWith("https://")) {
+      await ctx.reply(
+        lang === "en"
+          ? "📱 Mini App requires an HTTPS deployment URL. Use /menu for all bot services."
+          : lang === "ta"
+          ? "📱 Mini App-க்கு HTTPS URL தேவை. அனைத்து சேவைகளுக்கும் /menu பயன்படுத்தவும்."
+          : "📱 Mini App සඳහා HTTPS URL එකක් අවශ්‍යයි. සියලුම සේවා සඳහා /menu භාවිතා කරන්න."
+      );
+      return;
+    }
+    const label =
+      lang === "en"
+        ? "📱 Open FAST X CASH Mini App"
+        : lang === "ta"
+        ? "📱 FAST X CASH Mini App திறக்கவும்"
+        : "📱 FAST X CASH Mini App විවෘත කරන්න";
+    const text =
+      lang === "en"
+        ? "📱 *FAST X CASH Mini App*\n\nView your account overview, live transaction tracker, sports intelligence, referrals, and support tickets in one place."
+        : lang === "ta"
+        ? "📱 *FAST X CASH Mini App*\n\nகணக்கு சுருக்கம், பரிவர்த்தனை நிலை, விளையாட்டு தகவல்கள் மற்றும் ஆதரவு டிக்கெட்டுகளை ஒரே இடத்தில் பார்க்கவும்."
+        : "📱 *FAST X CASH Mini App*\n\nඔබගේ ගිණුම් සාරාංශය, ගනුදෙනු තත්ත්වය, ක්‍රීඩා තොරතුරු, Referrals සහ Support Tickets එකම තැනකින් බලන්න.";
+    const kb = new InlineKeyboard()
+      .webApp(label, `${base}/miniapp`)
+      .row()
+      .text(t(lang).btnBack, "back");
+    await ctx.reply(text, { parse_mode: "Markdown", reply_markup: kb });
+  });
 }

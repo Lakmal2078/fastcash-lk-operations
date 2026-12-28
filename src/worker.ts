@@ -10,6 +10,8 @@ import { maybePostDailyPerformanceRecap } from "./tipsPerformance";
 import { getPublicTips } from "./publicTips";
 import { assertValidEnv, constantTimeEqual, validateEnv } from "./config";
 import { landingPageSecurityHeaders, securityHeaders, webhookRequestAllowed } from "./security";
+import { miniAppPageSecurityHeaders } from "./miniAppAuth";
+import { renderMiniAppPage } from "./miniAppPage";
 import { renderLandingPage } from "./landingPage";
 import { resolveLandingPath, trustedPublicBaseUrl } from "./pageShell";
 import { handleApiRequest, json } from "./apiRoutes";
@@ -51,6 +53,7 @@ function getDefaultEdgeCache(): EdgeCache | null {
 
 const publicCommands = [
   { command: "start", description: "Start the bot" }, { command: "menu", description: "Open the main menu" },
+  { command: "app", description: "Open FAST X CASH Mini App" },
   { command: "tips", description: "View latest free betting tips" }, { command: "scores", description: "Live match scores & results" },
   { command: "odds", description: "Best odds finder across bookmakers" }, { command: "roi", description: "View tip win rate & ROI" },
   { command: "deposit", description: "Start a cash deposit" },
@@ -63,6 +66,7 @@ const publicCommands = [
 ];
 const sinhalaCommands = [
   { command: "start", description: "Bot එක ආරම්භ කරන්න" }, { command: "menu", description: "ප්‍රධාන මෙනුව විවෘත කරන්න" },
+  { command: "app", description: "FAST X CASH Mini App විවෘත කරන්න" },
   { command: "tips", description: "නවතම Free Betting Tips බලන්න" }, { command: "scores", description: "සජීවී තරග ලකුණු (Live Scores) බලන්න" },
   { command: "odds", description: "හොඳම Odds සසඳා බලන්න (Best Odds)" }, { command: "roi", description: "Tips ජයග්‍රහණ හා ROI බලන්න" },
   { command: "deposit", description: "මුදල් තැන්පතුවක් ආරම්භ කරන්න" },
@@ -75,6 +79,7 @@ const sinhalaCommands = [
 ];
 const tamilCommands = [
   { command: "start", description: "போட்டை தொடங்கவும்" }, { command: "menu", description: "முதன்மை மெனுவைத் திறக்கவும்" },
+  { command: "app", description: "FAST X CASH Mini App திறக்கவும்" },
   { command: "tips", description: "சமீபத்திய இலவச குறிப்புகளைப் பார்க்கவும்" }, { command: "scores", description: "நேரடி போட்டி முடிவுகள் (Live Scores)" },
   { command: "odds", description: "சிறந்த Odds ஒப்பீடு (Best Odds)" }, { command: "roi", description: "வெற்றி விகிதம் மற்றும் ROI பார்க்கவும்" },
   { command: "deposit", description: "பண வைப்பு தொடங்கவும்" },
@@ -272,6 +277,19 @@ export default {
           if (ctx?.waitUntil) ctx.waitUntil(putTask);
         }
         return finish(response);
+      }
+
+      // Telegram Mini App (/miniapp) — dedicated CSP allowing Telegram WebView & Web iframe
+      if (path === "/miniapp" && (method === "GET" || method === "HEAD")) {
+        const nonce = crypto.randomUUID().replace(/-/g, "");
+        const html = renderMiniAppPage(env, nonce);
+        return finish(new Response(method === "HEAD" ? null : html, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            ...miniAppPageSecurityHeaders(nonce, new URL(request.url).protocol === "https:"),
+          },
+        }));
       }
 
       const apiResponse = await handleApiRequest(request, env, { runtime: "cf-worker", ...(ctx ? { executionContext: ctx } : {}) });

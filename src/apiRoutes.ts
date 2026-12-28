@@ -92,6 +92,7 @@ import { refreshBestOddsOnDemand, getCachedBestOdds, getRecentValueAlerts } from
 import { upsertLiveScoreEvents, getCachedLiveScores } from "./liveScores";
 import { getDetailedPerformanceReport } from "./tipsPerformance";
 import { checkTelegramBotConnection, checkTelegramSystemHealth } from "./telegramStatus";
+import { handleMiniAppApiRequest } from "./miniAppRoutes";
 import { renderAdminPage, renderAdminLoginPage } from "./adminPage";
 import { renderPrivacyPage } from "./privacyPage";
 
@@ -1760,6 +1761,11 @@ export async function handleApiRequest(
         "Cache-Control": "no-store",
       },
     });
+  }
+
+  // Telegram Mini App authenticated API routes (/api/miniapp/*)
+  if (path.startsWith("/api/miniapp/")) {
+    return handleMiniAppApiRequest(request, env);
   }
 
   // Any other /api/* path is an unknown API route: return a proper 404 JSON

@@ -43,6 +43,7 @@ const ROLE_PERMISSIONS: Record<AdminRole, ReadonlySet<AdminPermission>> = {
  * Commands that never block or reset an active multi-step form draft.
  */
 export const READ_ONLY_COMMANDS: ReadonlySet<string> = new Set([
+  "app",
   "id",
   "myid",
   "whoami",

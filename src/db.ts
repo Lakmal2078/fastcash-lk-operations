@@ -669,6 +669,99 @@ export async function getUserHistory(db: D1Database, userId: number) {
   };
 }
 
+export interface MiniAppTransactionItem {
+  id: number;
+  kind: "DEPOSIT" | "WITHDRAWAL";
+  amount: number;
+  paymentMethod: string;
+  status: string;
+  hasReceipt: boolean;
+  rejectionReason: string | null;
+  createdAt: string;
+  updatedAt: string | null;
+}
+
+export async function getUserTransactionsForMiniApp(
+  db: D1Database,
+  userId: number,
+  limit = 15
+): Promise<MiniAppTransactionItem[]> {
+  const safeLimit = Math.max(1, Math.min(30, Math.floor(limit)));
+  const [depRes, wdRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT id, amount, payment_method, status, receipt_file_id, rejection_reason, created_at, updated_at
+         FROM deposits
+         WHERE user_id = ? AND deleted_at IS NULL
+         ORDER BY created_at DESC LIMIT ?`
+      )
+      .bind(userId, safeLimit)
+      .all()
+      .catch(async () =>
+        db
+          .prepare(
+            `SELECT id, amount, payment_method, status, receipt_file_id, created_at
+             FROM deposits
+             WHERE user_id = ? AND deleted_at IS NULL
+             ORDER BY created_at DESC LIMIT ?`
+          )
+          .bind(userId, safeLimit)
+          .all()
+      ),
+    db
+      .prepare(
+        `SELECT id, amount, payment_method, status, rejection_reason, created_at, updated_at
+         FROM withdrawals
+         WHERE user_id = ? AND deleted_at IS NULL
+         ORDER BY created_at DESC LIMIT ?`
+      )
+      .bind(userId, safeLimit)
+      .all()
+      .catch(async () =>
+        db
+          .prepare(
+            `SELECT id, amount, payment_method, status, created_at
+             FROM withdrawals
+             WHERE user_id = ? AND deleted_at IS NULL
+             ORDER BY created_at DESC LIMIT ?`
+          )
+          .bind(userId, safeLimit)
+          .all()
+      ),
+  ]);
+
+  const items: MiniAppTransactionItem[] = [];
+  for (const row of (depRes.results || []) as Record<string, unknown>[]) {
+    items.push({
+      id: Number(row.id),
+      kind: "DEPOSIT",
+      amount: fromCents(Number(row.amount || 0)),
+      paymentMethod: String(row.payment_method || "UNKNOWN"),
+      status: String(row.status || "PENDING").toUpperCase(),
+      hasReceipt: Boolean(row.receipt_file_id),
+      rejectionReason: row.rejection_reason ? String(row.rejection_reason) : null,
+      createdAt: String(row.created_at || ""),
+      updatedAt: row.updated_at ? String(row.updated_at) : null,
+    });
+  }
+  for (const row of (wdRes.results || []) as Record<string, unknown>[]) {
+    items.push({
+      id: Number(row.id),
+      kind: "WITHDRAWAL",
+      amount: fromCents(Number(row.amount || 0)),
+      paymentMethod: String(row.payment_method || "UNKNOWN"),
+      status: String(row.status || "PENDING").toUpperCase(),
+      hasReceipt: false,
+      rejectionReason: row.rejection_reason ? String(row.rejection_reason) : null,
+      createdAt: String(row.created_at || ""),
+      updatedAt: row.updated_at ? String(row.updated_at) : null,
+    });
+  }
+
+  items.sort((a, b) => (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : b.id - a.id));
+  return items.slice(0, safeLimit);
+}
+
 export async function getStats(db: D1Database): Promise<SystemStats> {
   const [totalUsers, todayUsers, depStats, wdStats] = await Promise.all([
     db.prepare(`SELECT COUNT(*) as c FROM users`).first<{ c: number }>(),
