@@ -7,8 +7,8 @@ const file = (path) => fileURLToPath(new URL(path, root));
 const png = (source, size) => sharp(file(source)).rotate().resize(size, size, { fit: "contain", background: "#050914" }).png().toBuffer();
 const logo = "public/brand/fastxcash-logo.png";
 const [small, large] = await Promise.all([png(logo, 64), png(logo, 192)]);
-const og = await sharp(file("public/brand/FastXCash_Facebook_cover.jpg")).rotate()
-  .resize(1200, 630, { fit: "contain", background: "#050914" }).png().toBuffer();
+const og = await sharp(file("public/brand/fastxcash-og-banner.png")).rotate()
+  .resize(1200, 630, { fit: "cover" }).png().toBuffer();
 const ogJpeg = await sharp(og).jpeg({ quality: 92, mozjpeg: true }).toBuffer();
 const description = await sharp(file("public/brand/FastXCash_WhatsApp_cover.jpg")).rotate()
   .resize(640, 360, { fit: "contain", background: "#050914" }).jpeg({ quality: 92, mozjpeg: true }).toBuffer();
@@ -42,7 +42,7 @@ const outputs = {
   "src/brandLogo.ts": logoSource,
   "src/brandFaviconData.ts": "// Generated from Fast X Cash logo.\nexport const FAVICON_PNG_BASE64 = " + base64(large) + ";\n",
   "src/botDescriptionImageData.ts": "// Generated from Fast X Cash WhatsApp cover.\nexport const BOT_DESCRIPTION_IMAGE_BASE64 = " + base64(description) + ";\n",
-  "src/ogImage.ts": "// Generated from Fast X Cash Facebook cover (1200x630).\nconst OG_IMAGE_PNG_BASE64 = " + base64(og) + ";\nconst OG_IMAGE_JPEG_BASE64 = " + base64(ogJpeg) + ";\n" + decode + "\nexport const OG_IMAGE_PNG = decodeBase64(OG_IMAGE_PNG_BASE64);\nexport const OG_IMAGE_JPEG = decodeBase64(OG_IMAGE_JPEG_BASE64);\n",
+  "src/ogImage.ts": "// Generated from Fast X Cash OG banner (1200x630).\nconst OG_IMAGE_PNG_BASE64 = " + base64(og) + ";\nconst OG_IMAGE_JPEG_BASE64 = " + base64(ogJpeg) + ";\n" + decode + "\nexport const OG_IMAGE_PNG = decodeBase64(OG_IMAGE_PNG_BASE64);\nexport const OG_IMAGE_JPEG = decodeBase64(OG_IMAGE_JPEG_BASE64);\n",
 };
 for (const [name, contents] of Object.entries(outputs)) {
   await writeFile(file(name), contents);
