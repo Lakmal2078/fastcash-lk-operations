@@ -182,6 +182,26 @@ describe("configured contact buttons", () => {
     }
   });
 
+  it("uses WhatsApp Community on /start and /menu while keeping direct WhatsApp support on /help and /ticket", async () => {
+    const contacts = {
+      WHATSAPP_NUMBER: "077-000-0000",
+      WHATSAPP_COMMUNITY_URL: "https://chat.whatsapp.com/KmB4wCtkl32AzlYFS55V9c",
+      FACEBOOK_PAGE_URL: "https://facebook.com/fastxcash/",
+    };
+    for (const menuCommand of ["/start", "/menu"]) {
+      const urls = await commandLinks(menuCommand, contacts);
+      expect(urls).toContain("https://chat.whatsapp.com/KmB4wCtkl32AzlYFS55V9c");
+      expect(urls).not.toContain("https://wa.me/94770000000");
+    }
+    for (const supportCommand of ["/help", "/ticket"]) {
+      const urls = await commandLinks(supportCommand, contacts);
+      expect(urls).toContain("https://wa.me/94770000000");
+      expect(urls).not.toContain("https://chat.whatsapp.com/KmB4wCtkl32AzlYFS55V9c");
+    }
+    const invalidUrls = await commandLinks("/menu", { WHATSAPP_COMMUNITY_URL: "https://evil.com/fake" });
+    expect(invalidUrls.map((u) => new URL(u).hostname)).not.toContain("evil.com");
+  });
+
   it("opens deposit flow with prefilled amount on /start dep_5000", async () => {
     const env = { ...mockEnv, DB: createD1Database(":memory:") };
     const bot = createBot(env);

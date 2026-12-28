@@ -58,6 +58,21 @@ export function normalizeWhatsAppNumber(raw: string | undefined): string | null 
   return /^947\d{8}$/.test(digits) ? digits : null;
 }
 
+/** Accept stable public WhatsApp Community/group invite URLs. */
+export function normalizeWhatsAppCommunityUrl(raw: string | undefined): string | null {
+  if (!raw?.trim()) return null;
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== "https:" || url.hostname !== "chat.whatsapp.com" ||
+        url.port || url.username || url.password) return null;
+    const path = url.pathname.replace(/\/$/, "");
+    if (!/^\/[A-Za-z0-9]{16,32}$/.test(path)) return null;
+    return "https://chat.whatsapp.com" + path;
+  } catch {
+    return null;
+  }
+}
+
 /** Accept stable public Facebook page URLs, never redirect/share URLs. */
 export function normalizeFacebookPageUrl(raw: string | undefined): string | null {
   if (!raw?.trim()) return null;
@@ -82,6 +97,7 @@ export function getContactConfig(env: Partial<Env>) {
   return {
     whatsappNumber,
     whatsappUrl: whatsappNumber ? "https://wa.me/" + whatsappNumber : null,
+    whatsappCommunityUrl: normalizeWhatsAppCommunityUrl(env.WHATSAPP_COMMUNITY_URL),
     facebookPageUrl: normalizeFacebookPageUrl(env.FACEBOOK_PAGE_URL),
   };
 }
@@ -93,6 +109,9 @@ export function validateEnv(env: Partial<Env>): string[] {
     const digits = env.WHATSAPP_NUMBER.replace(/\D/g, "");
     const masked = "****" + (digits.length > 3 ? digits.slice(-3) : "");
     logConfigWarning("WHATSAPP_NUMBER is invalid; ignoring (" + masked + ")");
+  }
+  if (env.WHATSAPP_COMMUNITY_URL?.trim() && !config.whatsappCommunityUrl) {
+    logConfigWarning("WHATSAPP_COMMUNITY_URL is invalid; ignoring");
   }
   if (env.FACEBOOK_PAGE_URL?.trim() && !config.facebookPageUrl) {
     logConfigWarning("FACEBOOK_PAGE_URL is invalid; ignoring");

@@ -44,6 +44,7 @@ USE_POLLING = "false"
 #MCASH_NUMBER = ""
 #FRIMI_NUMBER = ""
 #IPAY_NUMBER = ""
+WHATSAPP_COMMUNITY_URL = "https://chat.whatsapp.com/KmB4wCtkl32AzlYFS55V9c"
 FACEBOOK_PAGE_URL = "https://www.facebook.com/profile.php?id=61593211619920"
 
 # Automated Free Tips — Sri Lanka time (UTC+05:30)

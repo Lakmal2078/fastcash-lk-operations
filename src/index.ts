@@ -96,6 +96,7 @@ const env: Env = {
   MAX_TRANSACTION_LKR: process.env.MAX_TRANSACTION_LKR || "",
   DEPOSIT_INSTRUCTIONS: process.env.DEPOSIT_INSTRUCTIONS || "",
   WHATSAPP_NUMBER: process.env.WHATSAPP_NUMBER || "",
+  WHATSAPP_COMMUNITY_URL: process.env.WHATSAPP_COMMUNITY_URL || "",
   R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID || "",
   R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID || "",
   R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY || "",

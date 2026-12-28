@@ -168,6 +168,14 @@ export const KEY_DEFINITIONS = [
   },
 
   {
+    key: "WHATSAPP_COMMUNITY_URL",
+    secret: false,
+    category: "Support & Contact",
+    mandatory: false,
+    description: "Public WhatsApp Community invite URL for Telegram main menu (Cloudflare var)",
+  },
+
+  {
     key: "FACEBOOK_PAGE_URL",
     secret: false,
     category: "Support & Contact",

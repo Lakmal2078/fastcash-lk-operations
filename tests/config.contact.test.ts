@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getContactConfig, normalizeFacebookPageUrl, normalizeWhatsAppNumber, validateEnv } from "../src/config";
+import { getContactConfig, normalizeFacebookPageUrl, normalizeWhatsAppCommunityUrl, normalizeWhatsAppNumber, validateEnv } from "../src/config";
 
 describe("contact configuration", () => {
   it.each(["+94770000000", "0094770000000", "94 77 000 0000", "077-000-0000"])("normalizes %s", (raw) => {
@@ -19,6 +19,36 @@ describe("contact configuration", () => {
   });
   it.each(["https://www.facebook.com/share/a", "https://www.facebook.com/sharer.php", "http://facebook.com/x", "https://m.facebook.com/x", "https://l.facebook.com/x", "https://fb.me/x", "https://evil.com/x", "https://www.facebook.com.evil.com/x", "javascript:alert(1)"])("rejects %s", (raw) => {
     expect(normalizeFacebookPageUrl(raw)).toBeNull();
+  });
+  it.each([
+    ["https://chat.whatsapp.com/KmB4wCtkl32AzlYFS55V9c", "https://chat.whatsapp.com/KmB4wCtkl32AzlYFS55V9c"],
+    ["https://chat.whatsapp.com/KmB4wCtkl32AzlYFS55V9c/", "https://chat.whatsapp.com/KmB4wCtkl32AzlYFS55V9c"],
+    ["https://chat.whatsapp.com/KmB4wCtkl32AzlYFS55V9c?mode=ac_t", "https://chat.whatsapp.com/KmB4wCtkl32AzlYFS55V9c"],
+  ])("normalizes WhatsApp Community URL %s", (raw, expected) => {
+    expect(normalizeWhatsAppCommunityUrl(raw)).toBe(expected);
+  });
+  it.each([
+    "",
+    undefined,
+    "http://chat.whatsapp.com/KmB4wCtkl32AzlYFS55V9c",
+    "https://wa.me/94770000000",
+    "https://chat.whatsapp.com/short",
+    "https://chat.whatsapp.com/invite/KmB4wCtkl32AzlYFS55V9c",
+    "https://chat.whatsapp.com.evil.com/KmB4wCtkl32AzlYFS55V9c",
+    "https://evil.com/KmB4wCtkl32AzlYFS55V9c",
+    "javascript:alert(1)",
+  ])("rejects invalid WhatsApp Community URL %s", (raw) => {
+    expect(normalizeWhatsAppCommunityUrl(raw)).toBeNull();
+  });
+  it("warns and ignores invalid WHATSAPP_COMMUNITY_URL in validateEnv", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      validateEnv({ WHATSAPP_COMMUNITY_URL: "https://evil.com/bad" });
+      expect(warn.mock.calls.flat().join(" ")).toContain("WHATSAPP_COMMUNITY_URL is invalid");
+      expect(getContactConfig({ WHATSAPP_COMMUNITY_URL: "https://evil.com/bad" }).whatsappCommunityUrl).toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
   });
   it("masks invalid WhatsApp digits and excludes the invalid number from payment validation", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

@@ -216,6 +216,7 @@ export const translations = {
     faqBtnPlayerId: "🆔 Player ID එක සොයාගැනීම",
     faqBtnProcessingTime: "⏱️ ගතවන කාලය (Processing Time)",
     faqBtnContactSupport: "💬 WhatsApp සහාය",
+    whatsappCommunityBtn: "👥 WhatsApp Community",
     facebookBtn: "📘 Facebook පිටුව",
     faqBtnMore: "❓ වෙනත් ප්‍රශ්න (More FAQs)",
 
@@ -424,6 +425,7 @@ export const translations = {
     faqBtnPlayerId: "🆔 How to Find Player ID?",
     faqBtnProcessingTime: "⏱️ Processing Times",
     faqBtnContactSupport: "💬 WhatsApp",
+    whatsappCommunityBtn: "👥 WhatsApp Community",
     facebookBtn: "📘 Facebook",
     faqBtnMore: "❓ More FAQs",
 
@@ -632,6 +634,7 @@ export const translations = {
     faqBtnPlayerId: "🆔 Player ID ஐக் கண்டறிவது எப்படி?",
     faqBtnProcessingTime: "⏱️ செயலாக்க நேரம் (Processing Time)",
     faqBtnContactSupport: "💬 WhatsApp உதவி",
+    whatsappCommunityBtn: "👥 WhatsApp Community",
     facebookBtn: "📘 Facebook பக்கம்",
     faqBtnMore: "❓ மேலும் கேள்விகள் (More FAQs)",
 

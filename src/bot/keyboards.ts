@@ -93,9 +93,18 @@ export function confirmDepositKeyboard(lang: Language = "si") {
 
 type ContactConfig = ReturnType<typeof getContactConfig>;
 
-export function appendContactButtons(kb: InlineKeyboard, lang: Language, config: ContactConfig, facebook = false): InlineKeyboard {
+export function appendContactButtons(
+  kb: InlineKeyboard,
+  lang: Language,
+  config: ContactConfig,
+  facebook = false,
+  preferCommunity = false
+): InlineKeyboard {
   const dict = t(lang);
-  if (config.whatsappUrl) {
+  if (preferCommunity && config.whatsappCommunityUrl) {
+    if (kb.inline_keyboard.at(-1)?.length) kb.row();
+    kb.url(dict.whatsappCommunityBtn, config.whatsappCommunityUrl);
+  } else if (config.whatsappUrl) {
     if (kb.inline_keyboard.at(-1)?.length) kb.row();
     kb.url(dict.faqBtnContactSupport, config.whatsappUrl);
   }
@@ -168,7 +177,7 @@ export function createMainMenu(env: Env, adminIds: Set<number>, config: ContactC
       kb.row().url(dict.btnOfficialChannel, mainMenuChannelUrl);
     }
 
-    appendContactButtons(kb, lang, config, true);
+    appendContactButtons(kb, lang, config, true, true);
 
     if (adminIds.has(userId)) {
       kb.row().text(dict.btnAdminPanel, "admin_panel");
