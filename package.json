@@ -28,8 +28,8 @@
     "brand:check": "node scripts/check-brand-assets.mjs"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1179.0",
-    "grammy": "^1.48.0"
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "grammy": "^1.48.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
