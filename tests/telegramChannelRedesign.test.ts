@@ -589,15 +589,15 @@ describe("Performance math, PNG scorecard variants & photo fallback", () => {
     const env = makeSqliteEnv();
     await env.DB.prepare(`
       INSERT INTO tip_posts (id, scheduled_key, slot_time, status, result, posted_at, settled_at)
-      VALUES (1, '2026-12-28:08:00', '08:00', 'POSTED', 'PARTIAL', datetime('now'), datetime('now'))
+      VALUES (1, '2026-12-28:08:00', '08:00', 'POSTED', 'PARTIAL', '2026-12-28 08:00:00', '2026-12-28 10:00:00')
     `).run();
     await env.DB.prepare(`
-      INSERT INTO tip_results (tip_post_id, event_id, sport_key, sport_title, home_team, away_team, selection, market, odds, result, completed, settled_at)
+      INSERT INTO tip_results (tip_post_id, event_id, sport_key, sport_title, home_team, away_team, selection, market, odds, result, completed, settled_at, created_at)
       VALUES
-        (1, 'e1', 'soccer_epl', 'EPL', 'A', 'B', 'A', 'h2h', 2.0, 'WON', 1, '2026-12-28 08:00:00'),
-        (1, 'e2', 'soccer_epl', 'EPL', 'C', 'D', 'C', 'h2h', 1.8, 'LOST', 1, '2026-12-28 09:00:00'),
-        (1, 'e3', 'soccer_epl', 'EPL', 'E', 'F', 'E', 'h2h', 1.7, 'VOID', 1, '2026-12-28 10:00:00'),
-        (1, 'e4', 'soccer_epl', 'EPL', 'G', 'H', 'G', 'h2h', 1.9, 'PENDING', 0, NULL)
+        (1, 'e1', 'soccer_epl', 'EPL', 'A', 'B', 'A', 'h2h', 2.0, 'WON', 1, '2026-12-28 08:00:00', '2026-12-28 08:00:00'),
+        (1, 'e2', 'soccer_epl', 'EPL', 'C', 'D', 'C', 'h2h', 1.8, 'LOST', 1, '2026-12-28 09:00:00', '2026-12-28 08:00:00'),
+        (1, 'e3', 'soccer_epl', 'EPL', 'E', 'F', 'E', 'h2h', 1.7, 'VOID', 1, '2026-12-28 10:00:00', '2026-12-28 08:00:00'),
+        (1, 'e4', 'soccer_epl', 'EPL', 'G', 'H', 'G', 'h2h', 1.9, 'PENDING', 0, NULL, '2026-12-28 08:00:00')
     `).run();
 
     const report = await getDetailedPerformanceReport(env, { todaySlDate: "2026-12-28" });
