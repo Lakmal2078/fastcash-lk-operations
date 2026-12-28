@@ -1,6 +1,7 @@
 import type { Env } from "../../types";
+import brandIdentity from "../../brandIdentity.json";
 
-export const BRAND_NAME = "FAST X CASH";
+export const BRAND_NAME = brandIdentity.name.toUpperCase();
 export const BRAND_SUBTITLE_INTELLIGENCE = "SPORTS INTELLIGENCE";
 export const BRAND_SUBTITLE_ODDS = "ODDS INTELLIGENCE";
 export const BRAND_SUBTITLE_LIVE = "LIVE MATCH CENTRE";
@@ -17,15 +18,20 @@ export const SCHEDULED_TIP_SLOTS = ["08:00", "12:00", "18:00"] as const;
 
 export type RGB = [number, number, number];
 
+function paletteColor(hex: string): { hex: string; rgb: RGB } {
+  return { hex, rgb: [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)) as RGB };
+}
+const colors = brandIdentity.colors;
 export const BRAND_PALETTE = {
-  primaryNavy: { hex: "#101D2C", rgb: [16, 29, 44] as RGB },
-  secondarySurface: { hex: "#1D2D40", rgb: [29, 45, 64] as RGB },
-  positiveGreen: { hex: "#16A34A", rgb: [22, 163, 74] as RGB },
-  negativeRed: { hex: "#DC2626", rgb: [220, 38, 38] as RGB },
-  pendingAmber: { hex: "#EAB308", rgb: [234, 179, 8] as RGB },
-  infoTeal: { hex: "#5EEAD4", rgb: [94, 234, 212] as RGB },
-  secondaryText: { hex: "#A7B6CA", rgb: [167, 182, 202] as RGB },
-  primaryText: { hex: "#FFFFFF", rgb: [255, 255, 255] as RGB },
+  primaryNavy: paletteColor(colors.background),
+  secondarySurface: paletteColor(colors.surface),
+  positiveGreen: paletteColor(colors.positive),
+  negativeRed: paletteColor(colors.negative),
+  pendingAmber: paletteColor(colors.pending),
+  infoTeal: paletteColor(colors.blue),
+  brandLime: paletteColor(colors.lime),
+  secondaryText: paletteColor(colors.muted),
+  primaryText: paletteColor(colors.white),
 } as const;
 
 export interface TelegramUrlButton {

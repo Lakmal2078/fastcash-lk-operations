@@ -1,9 +1,9 @@
 import type { Env, ExecutionContext, SystemStats } from "./types";
 import { normalizePublicBaseUrl } from "./pageShell";
 import { handleSeoCrawlerFiles } from "./seoContentPages";
-import { OG_IMAGE_PNG, OG_IMAGE_JPEG } from "./ogImage";
-import { BRAND_LOGO_SVG, BRAND_LOGO_PNG_192 } from "./brandLogo";
-import { FAVICON_PNG_BASE64 } from "./brandFaviconData";
+import { OG_IMAGE_PNG, OG_IMAGE_JPEG, OG_IMAGE_SVG } from "./ogImage";
+import { BRAND_LOGO_SVG, BRAND_LOGO_PNG_192, BRAND_FAVICON_PNG } from "./brandLogo";
+import brandManifest from "../public/manifest.json";
 import { BOT_DESCRIPTION_IMAGE_BASE64 } from "./botDescriptionImageData";
 
 function decodeBase64(base64: string): Uint8Array {
@@ -13,12 +13,6 @@ function decodeBase64(base64: string): Uint8Array {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
-}
-
-let cachedFaviconPng: Uint8Array | null = null;
-function getPublicFaviconPng(): Uint8Array {
-  if (!cachedFaviconPng) cachedFaviconPng = decodeBase64(FAVICON_PNG_BASE64);
-  return cachedFaviconPng;
 }
 
 let cachedBotDescriptionJpeg: Uint8Array | null = null;
@@ -235,106 +229,8 @@ export async function hashClientIp(rawIp: string, env: Env): Promise<string | nu
   }
 }
 
-export function renderOgImageSvg(env: Env): string {
-  const channelName = env.CHANNEL_USERNAME?.trim() || "@fast_xbet_official_tips";
-  const botUsername = env.BOT_USERNAME?.trim() || "@fast_1xbetcash_bot";
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
-  <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#050914"/>
-      <stop offset="60%" stop-color="#0c1424"/>
-      <stop offset="100%" stop-color="#050914"/>
-    </linearGradient>
-    <radialGradient id="glow-green" cx="20%" cy="30%" r="60%">
-      <stop offset="0%" stop-color="#7CFF2B" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#7CFF2B" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="glow-blue" cx="80%" cy="40%" r="50%">
-      <stop offset="0%" stop-color="#1E90FF" stop-opacity="0.15"/>
-      <stop offset="100%" stop-color="#1E90FF" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="title-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="65%" stop-color="#7CFF2B"/>
-      <stop offset="100%" stop-color="#1E90FF"/>
-    </linearGradient>
-    <linearGradient id="card-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#162032" stop-opacity="0.8"/>
-      <stop offset="100%" stop-color="#0d1522" stop-opacity="0.9"/>
-    </linearGradient>
-  </defs>
-
-  <rect width="1200" height="630" fill="url(#bg)"/>
-  <rect width="1200" height="630" fill="url(#glow-green)"/>
-  <rect width="1200" height="630" fill="url(#glow-blue)"/>
-
-  <!-- Border Frame -->
-  <rect x="24" y="24" width="1152" height="582" rx="24" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="2"/>
-
-  <!-- Top Badge -->
-  <g transform="translate(60, 60)">
-    <rect width="440" height="42" rx="21" fill="rgba(124, 255, 43, 0.12)" stroke="rgba(124, 255, 43, 0.3)" stroke-width="1.5"/>
-    <circle cx="24" cy="21" r="5" fill="#7CFF2B"/>
-    <text x="40" y="27" fill="#7CFF2B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="15" font-weight="700" letter-spacing="1">🇱🇰 SRI LANKA · TELEGRAM SUPPORT</text>
-  </g>
-
-  <!-- 18+ Badge -->
-  <g transform="translate(1030, 60)">
-    <rect width="110" height="42" rx="21" fill="rgba(255, 82, 82, 0.12)" stroke="rgba(255, 82, 82, 0.4)" stroke-width="1.5"/>
-    <text x="55" y="27" text-anchor="middle" fill="#ff5252" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="800">🔞 18+</text>
-  </g>
-
-  <!-- Main Headline -->
-  <text x="60" y="195" fill="url(#title-grad)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="64" font-weight="900" letter-spacing="-1">
-    Fast X Cash 🇱🇰
-  </text>
-  
-  <text x="60" y="255" fill="#f1f5f9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="700">
-    Guided deposit and withdrawal support · Sports previews
-  </text>
-
-  <text x="60" y="295" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="500">
-    ශ්‍රී ලංකාවේ වේගවත්ම Telegram Cash Agent සේවාව සහ නොමිලේ Betting Tips
-  </text>
-
-  <!-- Key Metrics / Feature Cards -->
-  <g transform="translate(60, 345)">
-    <!-- Card 1 -->
-    <rect x="0" y="0" width="250" height="120" rx="16" fill="url(#card-grad)" stroke="rgba(124,255,43,0.25)" stroke-width="1"/>
-    <text x="24" y="44" fill="#7CFF2B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="800">⚡ 2–5 Min</text>
-    <text x="24" y="78" fill="#f1f5f9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="600">Average Processing</text>
-    <text x="24" y="100" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13">ඉක්මන් ගනුදෙනු</text>
-
-    <!-- Card 2 -->
-    <rect x="275" y="0" width="250" height="120" rx="16" fill="url(#card-grad)" stroke="rgba(30,144,255,0.25)" stroke-width="1"/>
-    <text x="299" y="44" fill="#1E90FF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="800">👥 10,000+</text>
-    <text x="299" y="78" fill="#f1f5f9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="600">Active Telegram Users</text>
-    <text x="299" y="100" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13">විශ්වාසනීය පිරිසක්</text>
-
-    <!-- Card 3 -->
-    <rect x="550" y="0" width="250" height="120" rx="16" fill="url(#card-grad)" stroke="rgba(255,215,0,0.25)" stroke-width="1"/>
-    <text x="574" y="44" fill="#ffd700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="800">🎯 Daily Tips</text>
-    <text x="574" y="78" fill="#f1f5f9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="600">EPL, UCL, NBA, ATP</text>
-    <text x="574" y="100" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13">දිනකට 3 වතාවක්</text>
-
-    <!-- Card 4 -->
-    <rect x="825" y="0" width="255" height="120" rx="16" fill="url(#card-grad)" stroke="rgba(124,255,43,0.25)" stroke-width="1"/>
-    <text x="849" y="44" fill="#7CFF2B" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="800">🛡️ 0% Fee</text>
-    <text x="849" y="78" fill="#f1f5f9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="600">Zero Extra Charges</text>
-    <text x="849" y="100" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13">අමතර ගාස්තු නැත</text>
-  </g>
-
-  <!-- Bottom Bar: Payments & Telegram handles -->
-  <g transform="translate(60, 510)">
-    <text x="0" y="32" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="600">
-      💳 Supported: eZ Cash · mCash · FriMi · Bank Transfer (Commercial, Sampath, BOC, HNB)
-    </text>
-    <text x="1080" y="32" text-anchor="end" fill="#1E90FF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="700">
-      ${botUsername} · ${channelName}
-    </text>
-  </g>
-</svg>`;
+export function renderOgImageSvg(_env: Env): string {
+  return OG_IMAGE_SVG;
 }
 
 export function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
@@ -616,7 +512,7 @@ export async function handleApiRequest(
       "Content-Type": "image/svg+xml; charset=utf-8",
       "Cache-Control": "public, max-age=604800, s-maxage=2592000, stale-while-revalidate=86400",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'",
+      "Content-Security-Policy": "default-src 'none'; img-src data:",
     };
     if (method === "HEAD") {
       return new Response(null, { status: 200, headers });
@@ -639,23 +535,7 @@ export async function handleApiRequest(
         }
       } catch {}
     }
-    const manifest = JSON.stringify({
-      name: "Fast X Cash 🇱🇰",
-      short_name: "Fast X Cash",
-      description: "Telegram-first sports previews, guided support and multilingual assistance",
-      start_url: "/?source=pwa",
-      display: "standalone",
-      background_color: "#050914",
-      theme_color: "#050914",
-      icons: [
-        {
-          src: "/favicon.png",
-          sizes: "192x192",
-          type: "image/png",
-          purpose: "any maskable"
-        }
-      ]
-    }, null, 2);
+    const manifest = JSON.stringify(brandManifest, null, 2);
     const headers: Record<string, string> = {
       "Content-Type": "application/manifest+json; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
@@ -790,7 +670,7 @@ export async function handleApiRequest(
   }
 
   // Official Brand Favicon (.ico / .png) - Served via Cloudflare Static Assets (public/favicon.png)
-  if ((path === "/favicon.ico" || path === "/favicon.png") && (method === "GET" || method === "HEAD")) {
+  if ((path === "/favicon.ico" || path === "/favicon.png" || path === "/favicon-64.png") && (method === "GET" || method === "HEAD")) {
     if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
       try {
         const assetRes = await env.ASSETS.fetch(request);
@@ -807,11 +687,11 @@ export async function handleApiRequest(
       }
     }
 
-    const faviconPng = getPublicFaviconPng();
+    const faviconPng = path === "/favicon-64.png" ? BRAND_FAVICON_PNG : BRAND_LOGO_PNG_192;
     const headers: Record<string, string> = {
       "Content-Type": "image/png",
       "Content-Length": String(faviconPng.byteLength),
-      "Content-Disposition": "inline; filename=\"favicon.png\"",
+      "Content-Disposition": path === "/favicon-64.png" ? "inline; filename=\"favicon-64.png\"" : "inline; filename=\"favicon.png\"",
       "Access-Control-Allow-Origin": "*",
       "Accept-Ranges": "bytes",
       "Cache-Control": "public, max-age=604800, s-maxage=2592000, stale-while-revalidate=86400",

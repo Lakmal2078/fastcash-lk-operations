@@ -1,4 +1,5 @@
 import type { Env } from "./types";
+import brandIdentity from "./brandIdentity.json";
 import { generateQrSvg } from "./qrSvg";
 import { getContactConfig } from "./config";
 import { contactLinkStyles, renderContactLinks } from "./contactLinks";
@@ -702,7 +703,7 @@ export function renderLandingPage(env: Env, request: Request, nonce?: string): s
 <title>${esc(c.title)}</title>
 <meta name="description" content="${esc(c.desc)}">
 <meta name="robots" content="index,follow">
-<meta name="theme-color" content="#050914">
+<meta name="theme-color" content="${brandIdentity.colors.background}">
 <meta name="color-scheme" content="dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -732,14 +733,14 @@ ${cfAnalyticsScript}
        set in Noto Sans Sinhala with a serif display face.
        ========================================================== */
     :root {
-      --bg: #050914;
+      --bg: ${brandIdentity.colors.background};
       --bg-2: #0B162A;
       --surface: #111F34;
       --surface-2: #0A1526;
       --fg: #FFFFFF;
       --muted: #C4D1E0;
       --faint:#7d8fa6;
-      --gold: #7CFF2B;
+      --gold: ${brandIdentity.colors.lime};
       --gold-hi: #A0FF64;
       --gold-ink: #050914;
       --win: #7BD389;

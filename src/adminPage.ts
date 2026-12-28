@@ -199,7 +199,7 @@ export function renderAdminPage(
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#0C1F1A">
   <link rel="icon" type="image/png" href="${BRAND_LOGO_FAVICON_DATA_URI}">
-  <link rel="alternate icon" type="image/png" sizes="32x32" href="/favicon.ico">
+  <link rel="alternate icon" type="image/png" sizes="64x64" href="/favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="/logo.png">
   <style${nonceAttr}>
     /* ==========================================================

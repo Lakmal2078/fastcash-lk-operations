@@ -3,6 +3,7 @@
  * Uses strict nonce-based CSP, Telegram WebApp JS SDK, and XSS-safe DOM updates.
  */
 import type { Env } from "./types";
+import brandIdentity from "./brandIdentity.json";
 
 export function renderMiniAppPage(env: Env, nonce: string): string {
   const botUsername = (env.BOT_USERNAME || "").trim().replace(/^@/, "");
@@ -17,13 +18,13 @@ export function renderMiniAppPage(env: Env, nonce: string): string {
 <script src="https://telegram.org/js/telegram-web-app.js" nonce="${nonce}"></script>
 <style nonce="${nonce}">
 :root {
-  --bg: #101D2C;
-  --surface: #1D2D40;
-  --surface-2: #24374E;
+  --bg: ${brandIdentity.colors.background};
+  --surface: ${brandIdentity.colors.surface};
+  --surface-2: ${brandIdentity.colors.surfaceAlt};
   --border: rgba(167, 182, 202, 0.16);
   --text: #FFFFFF;
   --muted: #A7B6CA;
-  --accent: #5EEAD4;
+  --accent: ${brandIdentity.colors.blue};
   --green: #16A34A;
   --red: #DC2626;
   --amber: #EAB308;
@@ -46,13 +47,12 @@ html, body {
   border-radius: var(--radius); margin-bottom: 14px;
 }
 .brand { display: flex; align-items: center; gap: 10px; }
-.badge {
+.brand-icon {
   width: 36px; height: 36px; border-radius: 10px;
-  background: linear-gradient(135deg, #5EEAD4, #16A34A);
-  color: #101D2C; font-weight: 800; font-size: 15px;
-  display: flex; align-items: center; justify-content: center;
+  object-fit: contain; flex-shrink: 0;
 }
 .brand-title { font-weight: 800; font-size: 15px; letter-spacing: 0.4px; }
+.brand-title span { color: ${brandIdentity.colors.lime}; }
 .brand-sub { font-size: 11px; color: var(--accent); letter-spacing: 0.8px; text-transform: uppercase; }
 .lang-pills { display: flex; gap: 4px; }
 .lang-btn {
@@ -182,9 +182,9 @@ html, body {
 <div class="app">
   <header class="header">
     <div class="brand">
-      <div class="badge">FX</div>
+      <img class="brand-icon" src="/favicon-64.png" alt="" width="36" height="36">
       <div>
-        <div class="brand-title">FAST X CASH</div>
+        <div class="brand-title">FAST <span>X</span> CASH</div>
         <div class="brand-sub" id="brandSub">MINI APP</div>
       </div>
     </div>
