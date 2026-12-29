@@ -13,6 +13,13 @@ export interface TelegramMiniAppUser {
   language_code?: string;
 }
 
+export type InitDataErrorCode =
+  | "MISSING_INIT_DATA"
+  | "AUTH_UNAVAILABLE"
+  | "MALFORMED"
+  | "INVALID_SIGNATURE"
+  | "SESSION_EXPIRED";
+
 export type InitDataVerificationResult =
   | {
       ok: true;
@@ -22,11 +29,13 @@ export type InitDataVerificationResult =
     }
   | {
       ok: false;
+      code: InitDataErrorCode;
       error: string;
     };
 
 const DEFAULT_MAX_AGE_SECONDS = 24 * 60 * 60; // 24 hours
 const MAX_FUTURE_SKEW_SECONDS = 300; // 5 minutes
+const MAX_INIT_DATA_BYTES = 4096;
 
 function toHex(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -61,34 +70,44 @@ export async function verifyTelegramInitData(
 ): Promise<InitDataVerificationResult> {
   const raw = (initData || "").trim();
   const token = (botToken || "").trim();
-  if (!raw) return { ok: false, error: "Missing Telegram initData" };
-  if (!token) return { ok: false, error: "Bot authentication unavailable" };
+  if (!raw) return { ok: false, code: "MISSING_INIT_DATA", error: "Missing Telegram initData" };
+  if (new TextEncoder().encode(raw).byteLength > MAX_INIT_DATA_BYTES) {
+    return { ok: false, code: "MALFORMED", error: "initData exceeds maximum size" };
+  }
+  if (!token) return { ok: false, code: "AUTH_UNAVAILABLE", error: "Bot authentication unavailable" };
 
   let params: URLSearchParams;
   try {
     params = new URLSearchParams(raw);
   } catch {
-    return { ok: false, error: "Malformed initData" };
+    return { ok: false, code: "MALFORMED", error: "Malformed initData" };
   }
 
   const hash = (params.get("hash") || "").trim().toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(hash)) {
-    return { ok: false, error: "Invalid initData signature format" };
+    return { ok: false, code: "INVALID_SIGNATURE", error: "Invalid initData signature format" };
   }
 
-  const authDateRaw = params.get("auth_date");
-  const authDate = authDateRaw ? Number.parseInt(authDateRaw, 10) : NaN;
+  const authDateRaw = (params.get("auth_date") || "").trim();
+  if (!/^\d{1,12}$/.test(authDateRaw)) {
+    return { ok: false, code: "MALFORMED", error: "Invalid auth_date" };
+  }
+  const authDate = Number.parseInt(authDateRaw, 10);
   const nowSeconds = options.nowSeconds ?? Math.floor(Date.now() / 1000);
   const maxAgeSeconds = options.maxAgeSeconds ?? DEFAULT_MAX_AGE_SECONDS;
 
-  if (!Number.isFinite(authDate) || authDate <= 0) {
-    return { ok: false, error: "Invalid auth_date" };
+  if (!Number.isSafeInteger(authDate) || authDate <= 0) {
+    return { ok: false, code: "MALFORMED", error: "Invalid auth_date" };
   }
   if (authDate > nowSeconds + MAX_FUTURE_SKEW_SECONDS) {
-    return { ok: false, error: "Future auth_date rejected" };
+    return { ok: false, code: "MALFORMED", error: "Future auth_date rejected" };
   }
   if (nowSeconds - authDate > maxAgeSeconds) {
-    return { ok: false, error: "Session expired. Please reopen the Mini App from Telegram." };
+    return {
+      ok: false,
+      code: "SESSION_EXPIRED",
+      error: "Session expired. Please reopen the Mini App from Telegram.",
+    };
   }
 
   const pairs: string[] = [];
@@ -104,29 +123,29 @@ export async function verifyTelegramInitData(
   const computedHex = toHex(computedBuf);
 
   if (!constantTimeEqual(computedHex, hash)) {
-    return { ok: false, error: "Invalid initData signature" };
+    return { ok: false, code: "INVALID_SIGNATURE", error: "Invalid initData signature" };
   }
 
   const userRaw = params.get("user");
   if (!userRaw) {
-    return { ok: false, error: "Missing Telegram user payload" };
+    return { ok: false, code: "MALFORMED", error: "Missing Telegram user payload" };
   }
 
   let parsedUser: unknown;
   try {
     parsedUser = JSON.parse(userRaw);
   } catch {
-    return { ok: false, error: "Malformed user payload" };
+    return { ok: false, code: "MALFORMED", error: "Malformed user payload" };
   }
 
-  if (!parsedUser || typeof parsedUser !== "object") {
-    return { ok: false, error: "Invalid user payload" };
+  if (!parsedUser || typeof parsedUser !== "object" || Array.isArray(parsedUser)) {
+    return { ok: false, code: "MALFORMED", error: "Invalid user payload" };
   }
 
   const candidate = parsedUser as Record<string, unknown>;
   const userId = Number(candidate.id);
   if (!Number.isSafeInteger(userId) || userId <= 0) {
-    return { ok: false, error: "Invalid Telegram user ID" };
+    return { ok: false, code: "MALFORMED", error: "Invalid Telegram user ID" };
   }
 
   const user: TelegramMiniAppUser = {
@@ -181,10 +200,12 @@ export function miniAppPageSecurityHeaders(nonce: string, isHttps = true): Recor
     "default-src 'none'; " +
     `script-src 'nonce-${nonce}' https://telegram.org; ` +
     `style-src 'nonce-${nonce}'; ` +
-    "style-src-attr 'unsafe-inline'; " +
     "img-src 'self' data: https:; " +
     "font-src 'self' data:; " +
     "connect-src 'self'; " +
+    "manifest-src 'self'; " +
+    "frame-src 'none'; " +
+    "worker-src 'none'; " +
     "base-uri 'none'; " +
     "object-src 'none'; " +
     (isHttps ? "upgrade-insecure-requests; " : "") +

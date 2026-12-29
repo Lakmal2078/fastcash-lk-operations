@@ -7,6 +7,8 @@ import { createD1Database } from "./sqlite-d1";
 import { logBotError } from "./logger";
 import { validateEnv } from "./config";
 import { landingPageSecurityHeaders } from "./security";
+import { miniAppPageSecurityHeaders } from "./miniAppAuth";
+import { renderMiniAppPage } from "./miniAppPage";
 import { renderLandingPage } from "./landingPage";
 import { resolveLandingPath } from "./pageShell";
 import { renderSeoContentPage, resolveSeoGuidePath } from "./seoContentPages";
@@ -76,6 +78,8 @@ const env: Env = {
   DB: db,
   ASSETS: localAssetsFetcher,
   BOT_TOKEN: process.env.BOT_TOKEN || "",
+  BOT_USERNAME: process.env.BOT_USERNAME || "",
+  PUBLIC_BASE_URL: process.env.PUBLIC_BASE_URL || "",
   ADMIN_IDS: process.env.ADMIN_IDS || "",
   ADMIN_CHANNEL_ID: (process.env.ADMIN_CHANNEL_ID || "").replace(/^id:\s*/i, "").trim(),
   WEBHOOK_SECRET: process.env.WEBHOOK_SECRET || "",
@@ -251,6 +255,17 @@ const server = http.createServer(async (req, res) => {
         logBotError(env, { source: "NodeWebhookServer", message: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined, context: { flow: "node_http_webhook" } });
         if (!res.writableEnded) writeJson(res, { ok: true });
       }
+      return;
+    }
+
+    // 2b. Telegram Mini App (/miniapp) — parity with Cloudflare Worker
+    if (url.pathname === "/miniapp" && (method === "GET" || method === "HEAD")) {
+      const nonce = crypto.randomUUID().replace(/-/g, "");
+      const html = renderMiniAppPage(env, nonce);
+      const headers = miniAppPageSecurityHeaders(nonce, webReq.url.startsWith("https://"));
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", ...headers });
+      if (method === "HEAD") res.end();
+      else res.end(html);
       return;
     }
 
