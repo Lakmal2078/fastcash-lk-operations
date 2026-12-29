@@ -126,7 +126,7 @@ export function registerAdminCommands(runtime: BotRuntime) {
     if (!user) return;
     await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
-    if (!adminIds.has(user.id)) {
+    if (!hasAdminPermission(env, adminIds, user.id, "stats")) {
       await ctx.reply("🔒 මෙම විධානය භාවිත කළ හැක්කේ Bot Admin වරුන්ට පමණි (Admin access required).", {
         reply_markup: mainMenu(user.id, lang),
       });
@@ -149,7 +149,7 @@ export function registerAdminCommands(runtime: BotRuntime) {
     if (!user) return;
     await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
-    if (!adminIds.has(user.id)) {
+    if (!hasAdminPermission(env, adminIds, user.id, "cleanup")) {
       await ctx.reply("🔒 මෙම විධානය භාවිත කළ හැක්කේ Bot Admin වරුන්ට පමණි (Admin access required).", {
         reply_markup: mainMenu(user.id, lang),
       });
@@ -190,7 +190,7 @@ export function registerAdminCommands(runtime: BotRuntime) {
     if (!user) return;
     await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
-    if (!adminIds.has(user.id)) {
+    if (!hasAdminPermission(env, adminIds, user.id, "audit")) {
       await ctx.reply("🔒 මෙම විධානය භාවිත කළ හැක්කේ Bot Admin වරුන්ට පමණි (Admin access required).", {
         reply_markup: mainMenu(user.id, lang),
       });
@@ -224,7 +224,6 @@ export function registerAdminCommands(runtime: BotRuntime) {
   bot.command(["id", "myid", "whoami"], async (ctx) => {
     const user = ctx.from;
     if (!user) return;
-    await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
     const text =
       `👤 *USER TELEGRAM INFO*\n` +
@@ -233,7 +232,7 @@ export function registerAdminCommands(runtime: BotRuntime) {
       `• *Name:* ${escapeMarkdown(user.first_name || "User")}\n` +
       `• *Username:* ${user.username ? `@${escapeMarkdown(user.username)}` : "_None_"}\n` +
       `• *Language:* \`${lang.toUpperCase()}\`\n` +
-      `• *Role:* ${adminIds.has(user.id) ? "👑 Admin" : "👤 Member"}`;
+      `• *Role:* ${resolveAdminRole(env, adminIds, user.id) ? "👑 Admin" : "👤 Member"}`;
     await ctx.reply(text, {
       parse_mode: "Markdown",
       reply_markup: mainMenu(user.id, lang),

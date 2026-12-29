@@ -27,12 +27,13 @@ export async function renderTransactionTracker(
   userId: number,
   lang: Language,
   txId?: number | null,
-  isEdit = false
+  isEdit = false,
+  preferredKind?: "DEPOSIT" | "WITHDRAWAL"
 ): Promise<void> {
   const dict = t(lang);
 
   if (txId && Number.isSafeInteger(txId) && txId > 0) {
-    const found = await db.getUserTransactionForTracking(ctx.env.DB, userId, txId);
+    const found = await db.getUserTransactionForTracking(ctx.env.DB, userId, txId, preferredKind);
     if (!found) {
       const msg =
         lang === "en"
@@ -89,8 +90,9 @@ export async function renderTransactionTracker(
       ...timeline,
     ].join("\n");
 
+    const refreshCb = `track_tx:${isDeposit ? "dep" : "wd"}:${row.id}`;
     const kb = new InlineKeyboard()
-      .text("🔄 Refresh Status", `track_tx:${row.id}`)
+      .text("🔄 Refresh Status", refreshCb)
       .text("🎧 Support", "support_menu")
       .row()
       .text("📋 All Recent", "track_tx")
@@ -129,9 +131,10 @@ export async function renderTransactionTracker(
   for (const item of combined) {
     const icon = item.status === "APPROVED" ? "✅" : item.status === "REJECTED" ? "❌" : "⏳";
     const prefix = item.kind === "DEPOSIT" ? "DEP" : "WD";
+    const kindCode = item.kind === "DEPOSIT" ? "dep" : "wd";
     kb.text(
       `${icon} ${prefix} #${item.id} — LKR ${Number(item.amount || 0).toLocaleString()} (${item.status})`,
-      `track_tx:${item.id}`
+      `track_tx:${kindCode}:${item.id}`
     ).row();
   }
   kb.text("🔄 Refresh", "track_tx").text(dict.btnBack, "menu_cat:cashier");

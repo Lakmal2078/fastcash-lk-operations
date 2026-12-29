@@ -131,7 +131,7 @@ const usePolling =
   (process.env.BOT_MODE !== "webhook" && process.env.USE_POLLING !== "false");
 
 let bot: ReturnType<typeof createBot> | null = null;
-let webhookHandler: ((req: http.IncomingMessage, res: http.ServerResponse) => Promise<unknown>) | null = null;
+let webhookHandler: ((req: Request) => Promise<Response>) | null = null;
 
 if (env.BOT_TOKEN && env.BOT_TOKEN.trim().length > 0) {
   try {
@@ -149,7 +149,7 @@ if (env.BOT_TOKEN && env.BOT_TOKEN.trim().length > 0) {
           }).catch((err) => console.error("[Bot] Long Polling error:", err));
         });
     } else {
-      webhookHandler = webhookCallback(bot, "http", { secretToken: env.WEBHOOK_SECRET });
+      webhookHandler = webhookCallback(bot, "std/http", { secretToken: env.WEBHOOK_SECRET });
     }
   } catch (err) {
     console.error("[Bot] Could not initialize bot with provided token:", err);
@@ -249,7 +249,8 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       try {
-        await webhookHandler(req, res);
+        const webhookRes = await webhookHandler(webReq);
+        await sendWebResponse(res, webhookRes);
       } catch (err) {
         console.error("[Webhook Error]:", err);
         logBotError(env, { source: "NodeWebhookServer", message: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined, context: { flow: "node_http_webhook" } });

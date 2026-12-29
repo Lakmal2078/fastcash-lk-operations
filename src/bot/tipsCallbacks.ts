@@ -14,7 +14,7 @@ export function createTipsCallbacks(runtime: BotRuntime, views: TipsViews, rateL
 
     // Free Tips View
     if (data === "view_free_tips") {
-      const tipsScopeResult = rateLimiter.checkScope("tips", user.id, {
+      const tipsScopeResult = await rateLimiter.checkScopePersistent("tips", user.id, {
         windowMs: 60_000,
         maxPerUser: 5,
         blockMessage: DEFAULT_TIPS_BLOCK_MESSAGE,
@@ -82,7 +82,7 @@ export function createTipsCallbacks(runtime: BotRuntime, views: TipsViews, rateL
     if (data === "view_live_scores" || data === "refresh_live_scores") {
       const isForce = data === "refresh_live_scores";
       if (isForce) {
-        const tipsScopeResult = rateLimiter.checkScope("tips", user.id, {
+        const tipsScopeResult = await rateLimiter.checkScopePersistent("tips", user.id, {
           windowMs: 60_000,
           maxPerUser: 5,
           blockMessage: DEFAULT_TIPS_BLOCK_MESSAGE,
@@ -106,7 +106,7 @@ export function createTipsCallbacks(runtime: BotRuntime, views: TipsViews, rateL
     if (data === "view_best_odds" || data === "refresh_best_odds") {
       const isForce = data === "refresh_best_odds";
       if (isForce) {
-        const tipsScopeResult = rateLimiter.checkScope("tips", user.id, {
+        const tipsScopeResult = await rateLimiter.checkScopePersistent("tips", user.id, {
           windowMs: 60_000,
           maxPerUser: 5,
           blockMessage: DEFAULT_TIPS_BLOCK_MESSAGE,

@@ -116,8 +116,23 @@ export function registerCallbacks(runtime: BotRuntime, views: TipsViews, transac
 
       // Transaction Tracker callbacks
       if (data === "track_tx" || data.startsWith("track_tx:")) {
-        const idPart = data.includes(":") ? Number.parseInt(data.split(":")[1], 10) : null;
-        await renderTransactionTracker(ctx, user.id, lang, Number.isSafeInteger(idPart) ? idPart : null, true);
+        const parts = data.split(":");
+        let preferredKind: "DEPOSIT" | "WITHDRAWAL" | undefined;
+        let idPart: number | null = null;
+        if (parts.length >= 3 && (parts[1] === "dep" || parts[1] === "wd")) {
+          preferredKind = parts[1] === "dep" ? "DEPOSIT" : "WITHDRAWAL";
+          idPart = Number.parseInt(parts[2], 10);
+        } else if (parts.length >= 2) {
+          idPart = Number.parseInt(parts[1], 10);
+        }
+        await renderTransactionTracker(
+          ctx,
+          user.id,
+          lang,
+          idPart !== null && Number.isSafeInteger(idPart) ? idPart : null,
+          true,
+          preferredKind
+        );
         return;
       }
 
@@ -140,16 +155,52 @@ export function registerCallbacks(runtime: BotRuntime, views: TipsViews, transac
           } else if (which === "sup") {
             await db.upsertSafetyPreferences(env.DB, user.id, { notifySupport: Number(prefs?.notify_support ?? 1) !== 1 });
           } else if (which === "sports") {
-            await db.upsertSafetyPreferences(env.DB, user.id, { notifySports: Number(prefs?.notify_sports ?? 0) !== 1 });
+            const nextSports = Number(prefs?.notify_sports ?? 0) !== 1;
+            if (nextSports && Number(prefs?.self_excluded || 0) === 1) {
+              await safeAnswerCallbackQuery(ctx, {
+                text: "🚫 Sports notifications remain disabled while self-exclusion is active.",
+                show_alert: true,
+              });
+              return;
+            }
+            await db.upsertSafetyPreferences(env.DB, user.id, { notifySports: nextSports });
           } else if (which === "promo") {
-            await db.upsertSafetyPreferences(env.DB, user.id, { promotionalMessages: Number(prefs?.promotional_messages ?? 0) !== 1 });
+            const nextPromo = Number(prefs?.promotional_messages ?? 0) !== 1;
+            if (nextPromo && Number(prefs?.self_excluded || 0) === 1) {
+              await safeAnswerCallbackQuery(ctx, {
+                text: "🚫 Promotional notifications remain disabled while self-exclusion is active.",
+                show_alert: true,
+              });
+              return;
+            }
+            await db.upsertSafetyPreferences(env.DB, user.id, { promotionalMessages: nextPromo });
           }
           await renderSafetyAndNotificationsPanel(ctx, user.id, lang, true);
           return;
         }
         if (data.startsWith("safety:cool:")) {
-          const hours = Number.parseInt(data.split(":")[2], 10) || 24;
-          const untilIso = new Date(Date.now() + hours * 3600_000).toISOString();
+          const hours = Number.parseInt(data.split(":")[2] || "", 10);
+          if (hours !== 24 && hours !== 168) {
+            await safeAnswerCallbackQuery(ctx, {
+              text: "Invalid cooling-off duration. Choose 24h or 7 days.",
+              show_alert: true,
+            });
+            return;
+          }
+          const existingPrefs = await db.getSafetyPreferences(env.DB, user.id).catch(() => null);
+          const nowMs = Date.now();
+          const targetMs = nowMs + hours * 3600_000;
+          const existingUntilMs = existingPrefs?.cooling_off_until
+            ? Date.parse(String(existingPrefs.cooling_off_until))
+            : NaN;
+          if (Number.isFinite(existingUntilMs) && existingUntilMs > nowMs && existingUntilMs >= targetMs) {
+            await safeAnswerCallbackQuery(ctx, {
+              text: "🛡️ Active cooling-off period cannot be shortened.",
+              show_alert: true,
+            });
+            return;
+          }
+          const untilIso = new Date(targetMs).toISOString();
           await db.upsertSafetyPreferences(env.DB, user.id, { coolingOffUntil: untilIso });
           await safeAnswerCallbackQuery(ctx, { text: `⏸️ Cooling-off break active for ${hours}h.` });
           await renderSafetyAndNotificationsPanel(ctx, user.id, lang, true);
@@ -344,7 +395,8 @@ export function registerCallbacks(runtime: BotRuntime, views: TipsViews, transac
       const history = await db.getUserHistory(env.DB, user.id);
       const safety = await db.getSafetyPreferences(env.DB, user.id);
       const pending = [...history.deposits, ...history.withdrawals].filter((row: any) => row.status === "PENDING").length;
-      const text = `📊 *MY DASHBOARD*\n━━━━━━━━━━━━━━━━━━━━\n⏳ Pending requests: *${pending}*\n📥 Deposits: *${history.deposits.length}*\n📤 Withdrawals: *${history.withdrawals.length}*\n🛡️ Promotions: *${safety?.promotional_messages === 0 ? "OFF" : "ON"}*`;
+      const promoStatus = Number(safety?.promotional_messages ?? 0) === 1 ? "ON" : "OFF";
+      const text = `📊 *MY DASHBOARD*\n━━━━━━━━━━━━━━━━━━━━\n⏳ Pending requests: *${pending}*\n📥 Deposits: *${history.deposits.length}*\n📤 Withdrawals: *${history.withdrawals.length}*\n🛡️ Promotions: *${promoStatus}*`;
       await ctx.editMessageText(text, { parse_mode: "Markdown", reply_markup: new InlineKeyboard().text("📜 Transaction history", "history").row().text("🎫 Create ticket", "support_ticket_help").row().text("⬅️ Back", "back") });
       return;
     }

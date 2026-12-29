@@ -287,7 +287,7 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
     }
 
     if (state.state === "channel_post_title" && ctx.message.text) {
-      if (!adminIds.has(user.id)) {
+      if (!hasAdminPermission(env, adminIds, user.id, "channel_post")) {
         await db.clearUserState(env.DB, user.id);
         return;
       }
@@ -350,7 +350,7 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
     }
 
     if ((state.state === "channel_post_body" || state.state === "await_channel_post") && ctx.message.text) {
-      if (!adminIds.has(user.id)) {
+      if (!hasAdminPermission(env, adminIds, user.id, "channel_post")) {
         await db.clearUserState(env.DB, user.id);
         return;
       }
@@ -587,12 +587,35 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
         await renderCashierReviewScreen(ctx, "DEPOSIT", reviewDraft, lang);
         return;
       }
+      const { min, max } = getTransactionLimits(env);
+      const prefillAmount =
+        typeof state.data?.prefillAmount === "number" && Number.isFinite(state.data.prefillAmount)
+          ? state.data.prefillAmount
+          : null;
+      if (prefillAmount !== null) {
+        const prefillCheck = validateTransactionAmount(String(prefillAmount), min, max);
+        const personalCap = prefillCheck.valid
+          ? await db.checkPersonalDepositLimit(env.DB, user.id, prefillCheck.amount)
+          : { exceeded: true, limitLkr: null };
+        if (prefillCheck.valid && !personalCap.exceeded) {
+          const reviewDraft = {
+            ...state.data,
+            draftId: state.data?.draftId || createCashierDraftId(),
+            createdAt: Date.now(),
+            playerId,
+            amount: prefillCheck.amount,
+            editingFromReview: false,
+          };
+          await db.setUserState(env.DB, user.id, "deposit_review", reviewDraft);
+          await renderCashierReviewScreen(ctx, "DEPOSIT", reviewDraft, lang);
+          return;
+        }
+      }
       const nextState =
         state.state === "confirm_deposit_player_id"
           ? "confirm_deposit_amount"
           : "deposit_amount";
       await db.setUserState(env.DB, user.id, nextState, { ...state.data, playerId, createdAt: Date.now() });
-      const { min, max } = getTransactionLimits(env);
       await ctx.reply(`STEP 4 OF 5 — AMOUNT\n\n${dict.depositStepAmount(playerId, min, max)}`, {
         parse_mode: "Markdown",
         reply_markup: quickAmountKeyboard("dep_amt", lang, min, max),
@@ -625,6 +648,21 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
             reply_markup: cancelKeyboard(lang),
           });
         }
+        return;
+      }
+
+      const personalCap = await db.checkPersonalDepositLimit(env.DB, user.id, validation.amount);
+      if (personalCap.exceeded && personalCap.limitLkr != null) {
+        const capMsg =
+          lang === "en"
+            ? `🛡️ This amount exceeds your personal responsible-gaming deposit limit of *LKR ${personalCap.limitLkr.toLocaleString()}*. Please enter a lower amount or update your limit in Safety settings.`
+            : lang === "ta"
+            ? `🛡️ இந்தத் தொகை உங்கள் தனிப்பட்ட வைப்பு வரம்பான *LKR ${personalCap.limitLkr.toLocaleString()}*-ஐ மீறுகிறது. குறைந்த தொகையை உள்ளிடவும்.`
+            : `🛡️ මෙම මුදල ඔබ විසින් සකසා ඇති පුද්ගලික තැන්පතු සීමාව (*LKR ${personalCap.limitLkr.toLocaleString()}*) ඉක්මවයි. කරුණාකර අඩු මුදලක් ඇතුළත් කරන්න.`;
+        await ctx.reply(capMsg, {
+          parse_mode: "Markdown",
+          reply_markup: cancelKeyboard(lang),
+        });
         return;
       }
 
@@ -672,7 +710,7 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
         });
         return;
       }
-      if (state.data?.editingFromReview && state.data?.amount && state.data?.securityCode) {
+      if (state.data?.editingFromReview && state.data?.amount && (state.data?.securityCodeHash || state.data?.securityCode)) {
         const reviewDraft = {
           ...state.data,
           draftId: state.data?.draftId || createCashierDraftId(),
@@ -723,7 +761,7 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
       }
 
       const amount = validation.amount;
-      if (state.data?.editingFromReview && state.data?.securityCode) {
+      if (state.data?.editingFromReview && (state.data?.securityCodeHash || state.data?.securityCode)) {
         const reviewDraft = {
           ...state.data,
           draftId: state.data?.draftId || createCashierDraftId(),
@@ -755,11 +793,26 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
         return;
       }
 
+      const pepper = (env.SECURITY_CODE_PEPPER || "").trim();
+      if (!pepper || pepper.length < 16) {
+        console.error("[Withdrawal] SECURITY_CODE_PEPPER is missing or too short");
+        await db.clearUserState(env.DB, user.id);
+        await ctx.reply("Service configuration error. Please try again later.", {
+          reply_markup: mainMenu(user.id, lang),
+        });
+        return;
+      }
+
+      const securityCodeHash = await db.hashSecurityCode(code, pepper);
+      const securityCodeMasked = code.length > 2 ? `****${code.slice(-2)}` : "****";
+      const { securityCode: _legacyPlaintext, ...restStateData } = state.data || {};
+
       const reviewDraft = {
-        ...state.data,
+        ...restStateData,
         draftId: state.data?.draftId || createCashierDraftId(),
         createdAt: Date.now(),
-        securityCode: code,
+        securityCodeHash,
+        securityCodeMasked,
         editingFromReview: false,
       };
       await db.setUserState(env.DB, user.id, "withdraw_review", reviewDraft);

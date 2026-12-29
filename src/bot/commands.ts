@@ -20,7 +20,6 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
   bot.command(["tips", "freetips"], async (ctx) => {
     const user = ctx.from;
     if (!user) return;
-    await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
     await showFreeTipsView(ctx, lang, false);
   });
@@ -29,7 +28,6 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
   bot.command(["scores", "livescores"], async (ctx) => {
     const user = ctx.from;
     if (!user) return;
-    await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
     await showLiveScoresView(ctx, lang, false, false);
   });
@@ -38,7 +36,6 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
   bot.command(["odds", "bestodds"], async (ctx) => {
     const user = ctx.from;
     if (!user) return;
-    await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
     const sportQuery = typeof ctx.match === "string" ? ctx.match.trim().slice(0, 60) : "";
     await showBestOddsView(ctx, lang, false, sportQuery, false);
@@ -48,7 +45,6 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
   bot.command(["roi", "results"], async (ctx) => {
     const user = ctx.from;
     if (!user) return;
-    await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
     await showTipsPerformanceView(ctx, lang, false);
   });
@@ -57,7 +53,6 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
   bot.command(["help", "support", "faq"], async (ctx) => {
     const user = ctx.from;
     if (!user) return;
-    await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
     await showFaqMenu(runtime, ctx, lang, false);
   });
@@ -221,11 +216,12 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
     const history = await db.getUserHistory(env.DB, user.id);
     const safety = await db.getSafetyPreferences(env.DB, user.id);
     const pending = [...history.deposits, ...history.withdrawals].filter((row: any) => row.status === "PENDING").length;
+    const promoStatus = Number(safety?.promotional_messages ?? 0) === 1 ? "ON" : "OFF";
     const text = lang === "en"
-      ? `📊 *MY DASHBOARD*\n\n👤 Telegram ID: \`${user.id}\`\n🌐 Language: ${lang.toUpperCase()}\n⏳ Pending requests: ${pending}\n📥 Deposits: ${history.deposits.length}\n📤 Withdrawals: ${history.withdrawals.length}\n🛡️ Promotions: ${safety?.promotional_messages === 0 ? "OFF" : "ON"}`
+      ? `📊 *MY DASHBOARD*\n\n👤 Telegram ID: \`${user.id}\`\n🌐 Language: ${lang.toUpperCase()}\n⏳ Pending requests: ${pending}\n📥 Deposits: ${history.deposits.length}\n📤 Withdrawals: ${history.withdrawals.length}\n🛡️ Promotions: ${promoStatus}`
       : lang === "ta"
       ? `📊 *என் டாஷ்போர்டு*\n\n👤 Telegram ID: \`${user.id}\`\n🌐 மொழி: ${lang.toUpperCase()}\n⏳ நிலுவை கோரிக்கைகள்: ${pending}\n📥 வைப்பு: ${history.deposits.length}\n📤 பணம் பெறுதல்: ${history.withdrawals.length}`
-      : `📊 *මගේ Dashboard*\n\n👤 Telegram ID: \`${user.id}\`\n🌐 භාෂාව: ${lang.toUpperCase()}\n⏳ Pending requests: ${pending}\n📥 Deposits: ${history.deposits.length}\n📤 Withdrawals: ${history.withdrawals.length}\n🛡️ Promotions: ${safety?.promotional_messages === 0 ? "OFF" : "ON"}`;
+      : `📊 *මගේ Dashboard*\n\n👤 Telegram ID: \`${user.id}\`\n🌐 භාෂාව: ${lang.toUpperCase()}\n⏳ Pending requests: ${pending}\n📥 Deposits: ${history.deposits.length}\n📤 Withdrawals: ${history.withdrawals.length}\n🛡️ Promotions: ${promoStatus}`;
     await ctx.reply(text, { parse_mode: "Markdown", reply_markup: mainMenu(user.id, lang) });
   });
 

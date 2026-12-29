@@ -69,19 +69,22 @@ export function createTransactions(runtime: BotRuntime) {
       `━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
       `🔗 *Direct R2 URL:*\n${r2Meta.r2Url}`;
 
-    const linkKb = new InlineKeyboard().url("☁️ View Receipt on Cloudflare R2", r2Meta.r2Url);
+    const hasAbsoluteUrl = /^https?:\/\//i.test(String(r2Meta.r2Url || "").trim());
+    const linkKb = hasAbsoluteUrl
+      ? new InlineKeyboard().url("☁️ View Receipt on Cloudflare R2", r2Meta.r2Url)
+      : undefined;
 
     try {
       if (extra?.photoFileId && notificationText.length <= 1024) {
         await ctx.api.sendPhoto(adminChannel, extra.photoFileId, {
           caption: notificationText,
           parse_mode: "Markdown",
-          reply_markup: linkKb,
+          ...(linkKb ? { reply_markup: linkKb } : {}),
         });
       } else {
         await ctx.api.sendMessage(adminChannel, notificationText, {
           parse_mode: "Markdown",
-          reply_markup: linkKb,
+          ...(linkKb ? { reply_markup: linkKb } : {}),
         });
       }
     } catch {
@@ -192,9 +195,21 @@ export function createTransactions(runtime: BotRuntime) {
     const { photo, playerId, method = "BANK", isConfirmationWorkflow = false } = stateData;
     const methodName = getMethodDisplayName(method, lang);
 
+    // 🛡️ Personal responsible-gaming deposit cap
+    const personalCap = await db.checkPersonalDepositLimit(env.DB, user.id, amount);
+    if (personalCap.exceeded && personalCap.limitLkr != null) {
+      await db.clearUserState(env.DB, user.id);
+      await ctx.reply(
+        `🛡️ Deposit blocked: LKR ${amount.toLocaleString()} exceeds your personal deposit limit of LKR ${personalCap.limitLkr.toLocaleString()}.`,
+        { reply_markup: mainMenu(user.id, lang) }
+      );
+      return;
+    }
+
     // 🛡️ Rate limit
     const depRateCheck = await fraud.checkRateLimit(env.DB, user.id, "deposits");
     if (!depRateCheck.allowed) {
+      await db.clearUserState(env.DB, user.id).catch(() => {});
       await ctx.reply(depRateCheck.blockMessage || "Rate limit exceeded.", {
         reply_markup: mainMenu(user.id, lang),
       });
@@ -272,6 +287,7 @@ export function createTransactions(runtime: BotRuntime) {
       }
     } catch {
       console.error("Deposit submission failed.");
+      await db.clearUserState(env.DB, user.id).catch(() => {});
       logBotError(
         env,
         {
@@ -300,6 +316,7 @@ export function createTransactions(runtime: BotRuntime) {
     // Rate limit
     const wdRateCheck = await fraud.checkRateLimit(env.DB, user.id, "withdrawals");
     if (!wdRateCheck.allowed) {
+      await db.clearUserState(env.DB, user.id).catch(() => {});
       await ctx.reply(wdRateCheck.blockMessage || "Rate limit exceeded.", {
         reply_markup: mainMenu(user.id, lang),
       });
@@ -308,14 +325,20 @@ export function createTransactions(runtime: BotRuntime) {
 
     try {
       const pepper = (env.SECURITY_CODE_PEPPER || "").trim();
-      if (!pepper || pepper.length < 16) {
+      const isAlreadyHashed = typeof code === "string" && /^(?:hmac-)?sha256:[0-9a-f]{64}$/i.test(code);
+      if (!isAlreadyHashed && (!pepper || pepper.length < 16)) {
         console.error("[Withdrawal] SECURITY_CODE_PEPPER is missing or too short");
+        await db.clearUserState(env.DB, user.id).catch(() => {});
         await ctx.reply("Service configuration error. Please try again later.", {
           reply_markup: mainMenu(user.id, lang),
         });
         return;
       }
-      const hashedCode = code ? await db.hashSecurityCode(code, pepper) : null;
+      const hashedCode = code
+        ? isAlreadyHashed
+          ? code
+          : await db.hashSecurityCode(code, pepper)
+        : null;
 
       const result = await cashier.processWithdrawalSubmission({
         env,
@@ -340,7 +363,12 @@ export function createTransactions(runtime: BotRuntime) {
       }).catch(() => {});
 
       const fraudBanner = fraud.formatFraudBanner(result.fraudFlags);
-      const maskedCode = code && code.length > 2 ? `****${code.slice(-2)}` : "****";
+      const maskedCode =
+        typeof stateData?.securityCodeMasked === "string" && stateData.securityCodeMasked.trim()
+          ? stateData.securityCodeMasked
+          : code && !isAlreadyHashed && code.length > 2
+          ? `****${code.slice(-2)}`
+          : "****";
       const timeColombo = new Date().toLocaleString("si-LK", { timeZone: "Asia/Colombo" });
 
       const alert =
@@ -397,6 +425,7 @@ export function createTransactions(runtime: BotRuntime) {
       );
     } catch {
       console.error("Withdrawal submission failed.");
+      await db.clearUserState(env.DB, user.id).catch(() => {});
       logBotError(
         env,
         {

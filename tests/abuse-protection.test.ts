@@ -27,11 +27,11 @@ describe("Phase 4 abuse protection", () => {
   });
 
   it("keeps callback admin authorization and atomic state transitions", () => {
-    expect(botSource).toContain('if (!adminIds.has(user.id))');
+    expect(botSource).toContain('if (!hasAdminPermission(env, adminIds, user.id, "transactions"))');
     expect(botSource).toContain('data.startsWith("dep:")');
     expect(botSource).toContain('data.startsWith("wd:")');
-    expect(botSource).toContain("await db.updateDepositStatus(env.DB, id, status)");
-    expect(botSource).toContain("await db.updateWithdrawalStatus(env.DB, id, status)");
+    expect(botSource).toContain("await db.updateDepositStatus(env.DB, id, status, user.id, rejectionReason)");
+    expect(botSource).toContain("await db.updateWithdrawalStatus(env.DB, id, status, user.id, rejectionReason)");
   });
 
   it("keeps Telegram transaction rate limits and fraud review checks enabled", () => {

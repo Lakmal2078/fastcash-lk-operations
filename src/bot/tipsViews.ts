@@ -97,7 +97,7 @@ export function createTipsViews(runtime: BotRuntime) {
       `⚠️ _18+ පමණි. වගකීමෙන් යුතුව ක්‍රීඩා කරන්න._`,
     ].join("\n");
 
-    const trackingBase = env.CHANNEL_URL || undefined;
+    const trackingBase = env.PUBLIC_BASE_URL || undefined;
     if (isUsableTrackingHost(trackingBase)) {
       kb.url("🎲 Bet on 1xBet", `${trackingBase.replace(/\/$/, "")}/go/tip/${latestPost.id}`).row();
     } else if (xbetUrl) {

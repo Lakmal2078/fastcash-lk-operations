@@ -1,12 +1,24 @@
 import { isR2Configured, putObject } from "./r2Storage";
 import type { Env } from "./types";
 
-/** Keys that must never appear in logs in cleartext. */
-const SENSITIVE_KEY_RE = /^(security_code|password|token|secret|destination_account|account_number|otp|pin)$/i;
+/** Keys that must never appear in logs in cleartext (snake_case & camelCase). */
+const SENSITIVE_KEY_RE =
+  /^(security_?code|password|token|secret|destination_?account|account_?number|otp|pin)$/i;
+const IDEMPOTENCY_KEY_RE = /^idempotency_?key$/i;
+
+function sanitizeIdempotencyKeyValue(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const parts = value.split(":");
+  // Withdrawal idempotency keys may embed a raw destination account after the 5th colon
+  // (e.g. WD:userId:playerId:amount:method:destinationAccount)
+  if (parts.length >= 6 && parts[0].toUpperCase() === "WD") {
+    return `${parts.slice(0, 5).join(":")}:[REDACTED]`;
+  }
+  return value;
+}
 
 /**
- * Shallow redaction of sensitive fields before serialization.
- * Nested objects are walked one level; arrays are left intact.
+ * Recursive redaction of sensitive fields before serialization.
  */
 export function redactSensitiveFields<T>(input: T): T {
   if (input == null || typeof input !== "object") return input;
@@ -15,7 +27,9 @@ export function redactSensitiveFields<T>(input: T): T {
   for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
     if (SENSITIVE_KEY_RE.test(key)) {
       out[key] = "[REDACTED]";
-    } else if (value && typeof value === "object" && !Array.isArray(value)) {
+    } else if (IDEMPOTENCY_KEY_RE.test(key)) {
+      out[key] = sanitizeIdempotencyKeyValue(value);
+    } else if (value && typeof value === "object") {
       out[key] = redactSensitiveFields(value);
     } else {
       out[key] = value;

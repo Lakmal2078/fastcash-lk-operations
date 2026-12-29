@@ -78,6 +78,71 @@ export function normalizeTeamName(name: string): string {
     .trim();
 }
 
+/**
+ * Strict team name normalizer that preserves distinguishing club words
+ * (such as City, United, Town, Rovers, Wednesday) so same-city derbies do not collide.
+ */
+function normalizeTeamNameStrict(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\b(c\.?f\.?|f\.?c\.?|a\.?f\.?c\.?|s\.?c\.?|f\.?k\.?|s\.?k\.?|s\.?s\.?c\.?|club)\b/gi, "")
+    .replace(/[^a-z0-9]/g, "")
+    .trim();
+}
+
+function resolvePickedSide(
+  selection: string,
+  homeTeam: string,
+  awayTeam: string
+): "HOME" | "AWAY" | "UNKNOWN" {
+  const lower = selection.trim().toLowerCase();
+  if (lower === "home" || lower === "1") return "HOME";
+  if (lower === "away" || lower === "2") return "AWAY";
+
+  const strictSel = normalizeTeamNameStrict(selection);
+  const strictHome = normalizeTeamNameStrict(homeTeam);
+  const strictAway = normalizeTeamNameStrict(awayTeam);
+
+  if (strictSel) {
+    const exactHome = strictSel === strictHome;
+    const exactAway = strictSel === strictAway;
+    if (exactHome && !exactAway) return "HOME";
+    if (exactAway && !exactHome) return "AWAY";
+
+    if (strictSel.length >= 3) {
+      const subHome = Boolean(strictHome) && (strictSel.includes(strictHome) || strictHome.includes(strictSel));
+      const subAway = Boolean(strictAway) && (strictSel.includes(strictAway) || strictAway.includes(strictSel));
+      if (subHome && !subAway) return "HOME";
+      if (subAway && !subHome) return "AWAY";
+    }
+  }
+
+  const normSel = normalizeTeamName(selection);
+  const normHome = normalizeTeamName(homeTeam);
+  const normAway = normalizeTeamName(awayTeam);
+
+  if (normSel && normHome !== normAway) {
+    const fuzzyHome = normSel === normHome;
+    const fuzzyAway = normSel === normAway;
+    if (fuzzyHome && !fuzzyAway) return "HOME";
+    if (fuzzyAway && !fuzzyHome) return "AWAY";
+
+    const teamsOverlap =
+      Boolean(normHome && normAway) &&
+      (normHome.includes(normAway) || normAway.includes(normHome));
+    if (!teamsOverlap && normSel.length >= 3) {
+      const subHome = Boolean(normHome) && (normSel.includes(normHome) || normHome.includes(normSel));
+      const subAway = Boolean(normAway) && (normSel.includes(normAway) || normAway.includes(normSel));
+      if (subHome && !subAway) return "HOME";
+      if (subAway && !subHome) return "AWAY";
+    }
+  }
+
+  return "UNKNOWN";
+}
+
 function parseNumericScore(raw: string | undefined | null): number {
   if (!raw) return NaN;
   const trimmed = String(raw).trim();
@@ -103,6 +168,8 @@ export function evaluatePickResult(
     return { result: "PENDING", scoreHome: null, scoreAway: null };
   }
 
+  const strictHome = normalizeTeamNameStrict(homeTeam);
+  const strictAway = normalizeTeamNameStrict(awayTeam);
   const normHome = normalizeTeamName(homeTeam);
   const normAway = normalizeTeamName(awayTeam);
 
@@ -110,17 +177,39 @@ export function evaluatePickResult(
   let awayScoreNum = NaN;
   let rawHomeScore: string | null = null;
   let rawAwayScore: string | null = null;
+  const matchedIndices = new Set<number>();
 
-  for (const item of scores) {
-    const normItemName = normalizeTeamName(item.name);
+  // Pass 1: exact strict match (preserves City / United / Rovers / Wednesday distinctions)
+  scores.forEach((item, idx) => {
+    const strictItem = normalizeTeamNameStrict(item.name);
     const val = parseNumericScore(item.score);
-    if (normItemName && normItemName === normHome) {
+    if (strictItem && strictItem === strictHome && Number.isNaN(homeScoreNum)) {
       homeScoreNum = val;
       rawHomeScore = item.score;
-    } else if (normItemName && normItemName === normAway) {
+      matchedIndices.add(idx);
+    } else if (strictItem && strictItem === strictAway && Number.isNaN(awayScoreNum)) {
       awayScoreNum = val;
       rawAwayScore = item.score;
+      matchedIndices.add(idx);
     }
+  });
+
+  // Pass 2: fuzzy fallback only for unmatched items when normalized names do not collide
+  if ((Number.isNaN(homeScoreNum) || Number.isNaN(awayScoreNum)) && normHome !== normAway) {
+    scores.forEach((item, idx) => {
+      if (matchedIndices.has(idx)) return;
+      const normItemName = normalizeTeamName(item.name);
+      const val = parseNumericScore(item.score);
+      if (normItemName && normItemName === normHome && Number.isNaN(homeScoreNum)) {
+        homeScoreNum = val;
+        rawHomeScore = item.score;
+        matchedIndices.add(idx);
+      } else if (normItemName && normItemName === normAway && Number.isNaN(awayScoreNum)) {
+        awayScoreNum = val;
+        rawAwayScore = item.score;
+        matchedIndices.add(idx);
+      }
+    });
   }
 
   if (Number.isNaN(homeScoreNum) || Number.isNaN(awayScoreNum)) {
@@ -149,18 +238,13 @@ export function evaluatePickResult(
     normSelection === "tie" ||
     normSelection === "x" ||
     selection.toLowerCase() === "draw";
+  const pickedSide = resolvePickedSide(selection, homeTeam, awayTeam);
 
   // Match outcome calculation
   if (homeScoreNum > awayScoreNum) {
     // Home Win
-    const pickedHome =
-      normSelection === normHome ||
-      normSelection.includes(normHome) ||
-      normHome.includes(normSelection) ||
-      selection.toLowerCase() === "home" ||
-      selection.toLowerCase() === "1";
     return {
-      result: pickedHome ? "WON" : "LOST",
+      result: pickedSide === "HOME" ? "WON" : "LOST",
       scoreHome: rawHomeScore,
       scoreAway: rawAwayScore,
     };
@@ -168,14 +252,8 @@ export function evaluatePickResult(
 
   if (awayScoreNum > homeScoreNum) {
     // Away Win
-    const pickedAway =
-      normSelection === normAway ||
-      normSelection.includes(normAway) ||
-      normAway.includes(normSelection) ||
-      selection.toLowerCase() === "away" ||
-      selection.toLowerCase() === "2";
     return {
-      result: pickedAway ? "WON" : "LOST",
+      result: pickedSide === "AWAY" ? "WON" : "LOST",
       scoreHome: rawHomeScore,
       scoreAway: rawAwayScore,
     };

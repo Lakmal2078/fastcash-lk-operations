@@ -77,7 +77,13 @@ import {
   createAdminSessionToken,
   hasValidAdminSession,
 } from "./adminSession";
-import { getStats, getOperationsDashboard, getDailyFinancialTrends, getSupportTickets, updateSupportTicket, createScheduledChannelPost, recordAnalyticsEvent, getAttributionFunnelStats, getChannelGrowthAnalytics, saveTrackedChannelInvite, consumeRateLimitBuckets, getRateLimitBucket, recordRateLimitFailure, clearRateLimitBucket } from "./db";
+import { getStats, getOperationsDashboard, getDailyFinancialTrends, getSupportTickets, updateSupportTicket, addSupportTicketMessage, createScheduledChannelPost, recordAnalyticsEvent, getAttributionFunnelStats, getChannelGrowthAnalytics, saveTrackedChannelInvite, consumeRateLimitBuckets, getRateLimitBucket, recordRateLimitFailure, clearRateLimitBucket } from "./db";
+
+function parseBoundedInt(raw: string | null, fallback: number, min: number, max: number): number {
+  const parsed = Number.parseInt(raw || "", 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(parsed, max));
+}
 import { cleanupOldR2Logs, getLastCleanupResult } from "./logCleanup";
 import { getObject, putObject, deleteObjects, isR2Configured, getR2StorageAnalytics, R2AnalyticsContinuationError, readBoundedBody, detectMediaSignature } from "./r2Storage";
 import { settlePendingTips, overrideTipSettlement, getTipsPerformanceStats } from "./tipsSettlement";
@@ -307,8 +313,7 @@ export async function handleApiRequest(
     const headers = { "Cache-Control": "no-store, no-cache, must-revalidate", ...securityHeaders() };
     if (method === "HEAD") return new Response(null, { status: 200, headers });
 
-    const timeoutParam = parseInt(url.searchParams.get("timeout") || "5000", 10);
-    const safeTimeout = Math.max(1000, Math.min(timeoutParam, 10000));
+    const safeTimeout = parseBoundedInt(url.searchParams.get("timeout"), 5000, 1000, 10000);
     const botStatus = await checkTelegramBotConnection(env, safeTimeout);
 
     return json(botStatus, 200, headers);
@@ -877,8 +882,7 @@ export async function handleApiRequest(
         headers: cacheHeaders,
       });
     }
-    const days = parseInt(url.searchParams.get("days") || "7", 10);
-    const safeDays = Math.max(1, Math.min(days, 90));
+    const safeDays = parseBoundedInt(url.searchParams.get("days"), 7, 1, 90);
     const edgeCache = (globalThis as unknown as {
       caches?: {
         default?: {
@@ -1260,8 +1264,7 @@ export async function handleApiRequest(
       });
     }
     try {
-      const daysParam = parseInt(url.searchParams.get("days") || "7", 10);
-      const safeDays = Math.max(1, Math.min(daysParam, 90));
+      const safeDays = parseBoundedInt(url.searchParams.get("days"), 7, 1, 90);
       const metric = url.searchParams.get("metric") === "count" ? "count" : "volume";
       const continuation = request.headers.get("X-R2-Analytics-Continuation");
       if (continuation && continuation.length > 16_384) {
@@ -1300,7 +1303,9 @@ export async function handleApiRequest(
           totalDepositCount: totalDepCnt,
           totalWithdrawalCount: totalWdCnt,
         },
-        ticketsCount: dashboard?.tickets?.length || 0,
+        ticketsCount: (dashboard?.tickets || [])
+          .filter((row: any) => String(row?.status || "").toUpperCase() !== "CLOSED")
+          .reduce((sum: number, row: any) => sum + Number(row?.count ?? 1), 0),
         alertsCount: dashboard?.alerts?.length || 0,
         polledAt: new Date().toISOString(),
       });
@@ -1326,8 +1331,7 @@ export async function handleApiRequest(
       });
     }
     try {
-      const daysParam = parseInt(url.searchParams.get("days") || "7", 10);
-      const safeDays = Math.max(1, Math.min(daysParam, 90));
+      const safeDays = parseBoundedInt(url.searchParams.get("days"), 7, 1, 90);
       const metric = url.searchParams.get("metric") === "count" ? "count" : "volume";
       const trends = await getDailyFinancialTrends(env.DB, safeDays);
 
@@ -1427,8 +1431,7 @@ export async function handleApiRequest(
       return new Response(html, { status: 200, headers });
     }
 
-    const daysParam = parseInt(url.searchParams.get("days") || "7", 10);
-    const safeDays = Math.max(1, Math.min(daysParam, 90));
+    const safeDays = parseBoundedInt(url.searchParams.get("days"), 7, 1, 90);
     const metricParam = url.searchParams.get("metric") === "count" ? "count" : "volume";
 
     const emptyStats: SystemStats = {
@@ -1523,19 +1526,26 @@ export async function handleApiRequest(
           reply?: string;
         };
 
-        if (!body.id || !body.status) {
-          return json({ ok: false, error: "id and status are required" }, 400);
+        if (!body.id || !Number.isSafeInteger(body.id) || body.id <= 0 || !body.status) {
+          return json({ ok: false, error: "Valid id and status are required" }, 400);
+        }
+        if (body.status !== "OPEN" && body.status !== "PENDING" && body.status !== "CLOSED") {
+          return json({ ok: false, error: "status must be OPEN, PENDING, or CLOSED" }, 400);
         }
 
+        const trimmedReply = typeof body.reply === "string" && body.reply.trim() ? body.reply.trim() : null;
         // HTTP admin access uses one shared credential, not an individually
         // authenticated Telegram identity. Record the shared actor sentinel.
         const updated = await updateSupportTicket(
           env.DB,
           body.id,
           body.status,
-          body.reply || null,
+          trimmedReply,
           0
         );
+        if (updated && trimmedReply) {
+          await addSupportTicketMessage(env.DB, body.id, "ADMIN", 0, trimmedReply).catch(() => {});
+        }
         return json({ ok: updated }, updated ? 200 : 404);
       } catch {
         return json({ ok: false, error: "Invalid JSON" }, 400);

@@ -649,13 +649,13 @@ export async function softDeleteWithdrawal(db: D1Database, id: number): Promise<
 export async function getUserHistory(db: D1Database, userId: number) {
   const deposits = await db
     .prepare(
-      `SELECT amount, payment_method, status, created_at FROM deposits WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 10`
+      `SELECT id, amount, payment_method, status, created_at FROM deposits WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 10`
     )
     .bind(userId)
     .all();
   const withdrawals = await db
     .prepare(
-      `SELECT amount, payment_method, status, created_at FROM withdrawals WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 10`
+      `SELECT id, amount, payment_method, status, created_at FROM withdrawals WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 10`
     )
     .bind(userId)
     .all();
@@ -690,7 +690,7 @@ export async function getUserTransactionsForMiniApp(
   const [depRes, wdRes] = await Promise.all([
     db
       .prepare(
-        `SELECT id, amount, payment_method, status, receipt_file_id, rejection_reason, created_at, updated_at
+        `SELECT id, amount, payment_method, status, photo_file_id, rejection_reason, created_at, updated_at
          FROM deposits
          WHERE user_id = ? AND deleted_at IS NULL
          ORDER BY created_at DESC LIMIT ?`
@@ -700,7 +700,7 @@ export async function getUserTransactionsForMiniApp(
       .catch(async () =>
         db
           .prepare(
-            `SELECT id, amount, payment_method, status, receipt_file_id, created_at
+            `SELECT id, amount, payment_method, status, photo_file_id, created_at
              FROM deposits
              WHERE user_id = ? AND deleted_at IS NULL
              ORDER BY created_at DESC LIMIT ?`
@@ -738,7 +738,7 @@ export async function getUserTransactionsForMiniApp(
       amount: fromCents(Number(row.amount || 0)),
       paymentMethod: String(row.payment_method || "UNKNOWN"),
       status: String(row.status || "PENDING").toUpperCase(),
-      hasReceipt: Boolean(row.receipt_file_id),
+      hasReceipt: Boolean(row.photo_file_id),
       rejectionReason: row.rejection_reason ? String(row.rejection_reason) : null,
       createdAt: String(row.created_at || ""),
       updatedAt: row.updated_at ? String(row.updated_at) : null,
@@ -1315,6 +1315,20 @@ export async function isUserRestrictedFromDeposits(
   return { restricted: false };
 }
 
+export async function checkPersonalDepositLimit(
+  db: D1Database,
+  userId: number,
+  amountLkr: number
+): Promise<{ exceeded: boolean; limitLkr: number | null }> {
+  const prefs = await getSafetyPreferences(db, userId).catch(() => null);
+  const rawLimit = prefs?.deposit_limit_lkr;
+  const limitLkr = rawLimit != null ? Number(rawLimit) : null;
+  if (limitLkr != null && Number.isFinite(limitLkr) && limitLkr > 0 && amountLkr > limitLkr) {
+    return { exceeded: true, limitLkr };
+  }
+  return { exceeded: false, limitLkr };
+}
+
 export async function createOperationalAlert(db: D1Database, alertType: string, severity: "INFO" | "WARNING" | "CRITICAL", message: string) {
   await db.prepare(`INSERT INTO operational_alerts (alert_type, severity, message) VALUES (?, ?, ?)`).bind(alertType, severity, message.slice(0, 1000)).run();
 }
@@ -1558,8 +1572,23 @@ export async function setTransactionRejectionReason(
 export async function getUserTransactionForTracking(
   database: D1Database,
   userId: number,
-  txId: number
+  txId: number,
+  preferredKind?: "DEPOSIT" | "WITHDRAWAL"
 ): Promise<{ kind: "DEPOSIT" | "WITHDRAWAL"; row: any } | null> {
+  if (preferredKind === "DEPOSIT") {
+    const dep = await database
+      .prepare(`SELECT * FROM deposits WHERE id = ? AND user_id = ? AND deleted_at IS NULL`)
+      .bind(txId, userId)
+      .first<any>();
+    return dep ? { kind: "DEPOSIT", row: mapDepositRow(dep) } : null;
+  }
+  if (preferredKind === "WITHDRAWAL") {
+    const wd = await database
+      .prepare(`SELECT * FROM withdrawals WHERE id = ? AND user_id = ? AND deleted_at IS NULL`)
+      .bind(txId, userId)
+      .first<any>();
+    return wd ? { kind: "WITHDRAWAL", row: mapWithdrawalRow(wd) } : null;
+  }
   const [dep, wd] = await Promise.all([
     database
       .prepare(`SELECT * FROM deposits WHERE id = ? AND user_id = ? AND deleted_at IS NULL`)

@@ -17,7 +17,7 @@ import { resolveLandingPath, trustedPublicBaseUrl } from "./pageShell";
 import { handleApiRequest, json } from "./apiRoutes";
 import { getPublicStatus } from "./publicStatus";
 import { handleSeoCrawlerFiles, renderSeoContentPage, resolveSeoGuidePath } from "./seoContentPages";
-import { cleanupExpiredRateLimitBuckets, cleanupOldProcessedUpdates } from "./db";
+import { cleanupExpiredRateLimitBuckets, cleanupOldProcessedUpdates, cleanupStaleUserStates } from "./db";
 import { logEvent, requestId, withRequestId } from "./observability";
 import type { Env, ExecutionContext, ExportedHandler, ScheduledEvent } from "./types";
 
@@ -184,7 +184,9 @@ export default {
         const trustedBase = trustedPublicBaseUrl(env, request);
         if (trustedBase?.startsWith("https://")) {
           const canonicalPath = resolveLandingPath(path) ?? resolveSeoGuidePath(path)?.canonicalPath ?? path;
-          const httpsUrl = new URL(canonicalPath + url.search, trustedBase);
+          const httpsUrl = new URL(trustedBase);
+          httpsUrl.pathname = "/" + canonicalPath.replace(/^\/+/, "");
+          httpsUrl.search = url.search;
           return finish(new Response(null, {
             status: 301,
             headers: { Location: httpsUrl.toString(), "Cache-Control": "public, max-age=86400" },
@@ -471,6 +473,9 @@ export default {
       tasks.push(cleanupOldProcessedUpdates(env.DB, 7)
         .then((deleted) => logEvent({ event: "cron", cron, message: "processed_updates_cleanup_completed", meta: { deleted } }))
         .catch((err) => logEvent({ event: "cron", level: "error", cron, message: "processed_updates_cleanup_failed", error: err instanceof Error ? err.message : String(err) })));
+      tasks.push(cleanupStaleUserStates(env.DB, 24)
+        .then((deleted) => logEvent({ event: "cron", cron, message: "stale_user_states_cleanup_completed", meta: { deleted } }))
+        .catch((err) => logEvent({ event: "cron", level: "error", cron, message: "stale_user_states_cleanup_failed", error: err instanceof Error ? err.message : String(err) })));
     } else {
       logEvent({ event: "cron", level: "warn", cron, message: "unmapped_cron_trigger" });
     }

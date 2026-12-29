@@ -120,7 +120,7 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
         r2Url: r2Meta?.r2Url || null,
         isConfirmationWorkflow: true,
       });
-      await ctx.reply(`<b>STEP 3 OF 5 — ACCOUNT</b>\n\n${dict.photoReceived}`, {
+      await ctx.reply(`*STEP 3 OF 5 — ACCOUNT*\n\n${dict.photoReceived}`, {
         parse_mode: "Markdown",
         reply_markup: cancelKeyboard(lang),
       });
@@ -164,7 +164,10 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
         const nextState = isDeposit ? "deposit_amount" : "withdraw_amount";
         await db.setUserState(env.DB, user.id, nextState, { ...state.data, editingFromReview: true, createdAt: Date.now() });
         const { min, max } = getTransactionLimits(env);
-        await ctx.reply(dict.depositStepAmount(String(state.data.playerId || ""), min, max), {
+        const stepPrompt = isDeposit
+          ? dict.depositStepAmount(String(state.data.playerId || ""), min, max)
+          : dict.withdrawStepAmount(String(state.data.playerId || ""), min, max);
+        await ctx.reply(stepPrompt, {
           parse_mode: "Markdown",
           reply_markup: quickAmountKeyboard(isDeposit ? "dep_amt" : "wd_amt", lang, min, max),
         });
@@ -174,7 +177,10 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
       if (action === "pid") {
         const nextState = isDeposit ? "deposit_player_id" : "withdraw_player_id";
         await db.setUserState(env.DB, user.id, nextState, { ...state.data, editingFromReview: true, createdAt: Date.now() });
-        await ctx.reply(dict.photoReceived, {
+        const pidPrompt = isDeposit
+          ? dict.photoReceived
+          : dict.withdrawStepPlayerId(String(state.data.destinationAccount || ""));
+        await ctx.reply(pidPrompt, {
           parse_mode: "Markdown",
           reply_markup: cancelKeyboard(lang),
         });
@@ -204,7 +210,13 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
             }
             await handleDepositExecution(ctx, user, state.data, Number(state.data.amount), lang);
           } else {
-            await handleWithdrawalExecution(ctx, user, state.data, String(state.data.securityCode || ""), lang);
+            await handleWithdrawalExecution(
+              ctx,
+              user,
+              state.data,
+              String(state.data.securityCodeHash || state.data.securityCode || ""),
+              lang
+            );
           }
         } catch (err) {
           await db.setUserState(env.DB, user.id, state.state, state.data).catch(() => {});
@@ -244,10 +256,19 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
         return;
       }
       const method = data.split(":")[1] as PaymentMethod;
+      const existingState = await db.getUserState(env.DB, user.id).catch(() => null);
+      const prefillAmount =
+        existingState?.state === "deposit_prefill" &&
+        typeof existingState.data?.prefillAmount === "number" &&
+        Number.isFinite(existingState.data.prefillAmount) &&
+        existingState.data.prefillAmount > 0
+          ? existingState.data.prefillAmount
+          : undefined;
       await db.setUserState(env.DB, user.id, "deposit_photo", {
         method,
         draftId: createCashierDraftId(),
         createdAt: Date.now(),
+        ...(prefillAmount !== undefined ? { prefillAmount } : {}),
       });
       const methodName = getMethodDisplayName(method, lang);
       const instructions = getPaymentMethodInstructions(method, env, lang);
@@ -349,6 +370,18 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
           return;
         }
 
+        const personalCap = await db.checkPersonalDepositLimit(env.DB, user.id, validation.amount);
+        if (personalCap.exceeded && personalCap.limitLkr != null) {
+          const capMsg =
+            lang === "en"
+              ? `🛡️ This amount exceeds your personal responsible-gaming deposit limit of *LKR ${personalCap.limitLkr.toLocaleString()}*. Please choose a lower amount.`
+              : lang === "ta"
+              ? `🛡️ இந்தத் தொகை உங்கள் தனிப்பட்ட வைப்பு வரம்பான *LKR ${personalCap.limitLkr.toLocaleString()}*-ஐ மீறுகிறது.`
+              : `🛡️ මෙම මුදල ඔබ විසින් සකසා ඇති පුද්ගලික තැන්පතු සීමාව (*LKR ${personalCap.limitLkr.toLocaleString()}*) ඉක්මවයි.`;
+          await ctx.reply(capMsg, { parse_mode: "Markdown", reply_markup: cancelKeyboard(lang) });
+          return;
+        }
+
         const reviewDraft = {
           ...state.data,
           draftId: state.data?.draftId || createCashierDraftId(),
@@ -382,7 +415,7 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
         }
 
         const amount = validation.amount;
-        if (state.data?.editingFromReview && state.data?.securityCode) {
+        if (state.data?.editingFromReview && (state.data?.securityCodeHash || state.data?.securityCode)) {
           const reviewDraft = {
             ...state.data,
             draftId: state.data?.draftId || createCashierDraftId(),

@@ -236,13 +236,22 @@ export async function canMakeOddsRequest(
     };
   }
 
-  // 950+ critical tier: stop value alerts/extra refreshes and on-demand commands.
-  if (summary.tier === "CRITICAL_950" && (bucket === "on_demand" || bucket === "odds_refresh")) {
-    return {
-      allowed: false,
-      reason: `Critical credit reserve active (${summary.totalUsed}/${summary.totalBudget}); extra refreshes and on-demand requests paused.`,
-      summary,
-    };
+  // 950+ critical tier: stop value alerts/extra refreshes, on-demand commands, and live-only score polling.
+  if (summary.tier === "CRITICAL_950") {
+    if (bucket === "on_demand" || bucket === "odds_refresh") {
+      return {
+        allowed: false,
+        reason: `Critical credit reserve active (${summary.totalUsed}/${summary.totalBudget}); extra refreshes and on-demand requests paused.`,
+        summary,
+      };
+    }
+    if (bucket === "scores" && options?.isSettlementRetry === false) {
+      return {
+        allowed: false,
+        reason: `Critical credit reserve active (${summary.totalUsed}/${summary.totalBudget}); live-only score polling paused.`,
+        summary,
+      };
+    }
   }
 
   // 900+ restrict tier: stop non-essential refreshes and non-settlement live score refreshes.

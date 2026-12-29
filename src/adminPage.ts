@@ -848,6 +848,7 @@ export function renderAdminPage(
           <button type="button" id="channel-growth-refresh" class="btn-secondary" style="padding:8px 12px;">↻ Refresh</button>
         </div>
       </div>
+      <p id="channel-webhook-status" role="status" style="font-size:12px;color:#94a3b8;margin:0 0 10px;"></p>
       <div class="r2-grid" style="margin-top:12px;">
         <div class="r2-stat-card"><div class="kpi-label" style="color:#34d399;">Current Tracked Members</div><div class="kpi-value" id="channel-members" style="color:#34d399; font-size:24px;">${(channelGrowth?.trackedMembers || 0).toLocaleString()}</div><div class="kpi-sub">Telegram live count loads on refresh</div></div>
         <div class="r2-stat-card"><div class="kpi-label" style="color:#38bdf8;">New Joins</div><div class="kpi-value" style="color:#38bdf8; font-size:24px;">${(channelGrowth?.joins || 0).toLocaleString()}</div><div class="kpi-sub">Last ${channelGrowth?.days || days} days</div></div>
@@ -879,13 +880,13 @@ export function renderAdminPage(
         if (webhookButton) webhookButton.addEventListener('click', async function () {
           var status = document.getElementById('channel-webhook-status');
           webhookButton.disabled = true;
-          status.textContent = 'Registering Telegram webhook updates…';
+          if (status) status.textContent = 'Registering Telegram webhook updates…';
           try {
             var response = await fetch('/api/setup-webhook', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
             var result = await response.json();
             if (!response.ok || !result.ok || !result.telegramOk) throw new Error(result.error || 'Telegram webhook registration failed');
-            status.textContent = '✓ Webhook registered. Join/Leave updates are enabled. Ensure the bot is an administrator of the official channel.';
-          } catch (error) { status.textContent = error.message || 'Could not register webhook'; }
+            if (status) status.textContent = '✓ Webhook registered. Join/Leave updates are enabled. Ensure the bot is an administrator of the official channel.';
+          } catch (error) { if (status) status.textContent = error.message || 'Could not register webhook'; }
           finally { webhookButton.disabled = false; }
         });
         var refresh = document.getElementById('channel-growth-refresh');
@@ -1332,7 +1333,14 @@ Tap 'Start' below to begin now! 👇</div>
           User requests submitted via the Telegram <code>/ticket</code> command.
         </p>
         <div style="font-size: 13px; color: #64748b;">
-          ${tickets.length === 0 ? 'No open support tickets in queue.' : `${tickets.length} active tickets recorded.`}
+          ${(() => {
+            const activeTicketsCount = tickets
+              .filter((row: any) => String(row?.status || "").toUpperCase() !== "CLOSED")
+              .reduce((sum: number, row: any) => sum + Number(row?.count ?? 1), 0);
+            return activeTicketsCount === 0
+              ? 'No open support tickets in queue.'
+              : `${activeTicketsCount} active tickets recorded.`;
+          })()}
         </div>
       </div>
 

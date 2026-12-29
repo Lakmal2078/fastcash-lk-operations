@@ -3,6 +3,7 @@ import { getContactConfig } from "../config";
 import { Language, PAYMENT_METHOD_NAMES, t } from "../i18n";
 import { normalizeChannelUrl } from "../tips";
 import type { Env } from "../types";
+import { resolveAdminRole } from "./accessControl";
 import { replyOrEdit, type BotRuntime } from "./context";
 
 export function cancelKeyboard(lang: Language = "si") {
@@ -245,7 +246,7 @@ export function createMainMenu(env: Env, adminIds: Set<number>, config: ContactC
 
     appendContactButtons(kb, lang, config, true, true);
 
-    if (adminIds.has(userId)) {
+    if (resolveAdminRole(env, adminIds, userId) !== null) {
       kb.row().text(dict.btnAdminPanel, "admin_panel");
     }
     return kb;

@@ -27,19 +27,27 @@ interface OnboardingDraft {
 function parseStartPayload(payload: string): {
   referredBy: number | null;
   depositPrefillAmount: number | null;
+  deepLinkAction: "deposit" | "withdraw" | null;
   attrSource: string | null;
   attrCampaign: string | null;
   attrSubId: string | null;
 } {
   let referredBy: number | null = null;
   let depositPrefillAmount: number | null = null;
+  let deepLinkAction: "deposit" | "withdraw" | null = null;
   let attrSource: string | null = null;
   let attrCampaign: string | null = null;
   let attrSubId: string | null = null;
 
-  if (!payload) return { referredBy, depositPrefillAmount, attrSource, attrCampaign, attrSubId };
+  if (!payload) return { referredBy, depositPrefillAmount, deepLinkAction, attrSource, attrCampaign, attrSubId };
 
-  if (payload.startsWith("ref") && /^\d+$/.test(payload.slice(3))) {
+  if (payload === "dep") {
+    deepLinkAction = "deposit";
+    attrSource = "miniapp_deposit";
+  } else if (payload === "wd") {
+    deepLinkAction = "withdraw";
+    attrSource = "miniapp_withdraw";
+  } else if (payload.startsWith("ref") && /^\d+$/.test(payload.slice(3))) {
     referredBy = parseInt(payload.slice(3), 10);
     attrSource = "referral";
   } else if (payload.startsWith("dep_")) {
@@ -60,7 +68,7 @@ function parseStartPayload(payload: string): {
     attrSource = payload;
   }
 
-  return { referredBy, depositPrefillAmount, attrSource, attrCampaign, attrSubId };
+  return { referredBy, depositPrefillAmount, deepLinkAction, attrSource, attrCampaign, attrSubId };
 }
 
 export function registerOnboarding(runtime: BotRuntime) {
@@ -104,18 +112,18 @@ export function registerOnboarding(runtime: BotRuntime) {
         Boolean(existingUser)
     );
 
-    // Direct deposit deep-link (/start dep_5000) preserves immediate cashier flow
-    if (parsed.depositPrefillAmount !== null) {
+    // Direct deposit deep-link (/start dep or /start dep_5000) preserves immediate cashier flow
+    if (parsed.depositPrefillAmount !== null || parsed.deepLinkAction === "deposit") {
       try {
         await db.saveUser(env.DB, user.id, user.username || null, user.first_name || null, parsed.referredBy, lang);
         if (parsed.referredBy && parsed.referredBy !== user.id) {
           await db.addReferral(env.DB, parsed.referredBy, user.id);
         }
-        await db.clearUserState(env.DB, user.id);
       } catch {}
 
       const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id).catch(() => ({ restricted: false }));
       if (restricted.restricted) {
+        await db.clearUserState(env.DB, user.id).catch(() => {});
         await ctx.reply(
           "🛡️ Deposits are currently paused on your account due to your responsible-gaming setting. Withdrawals and Support remain fully available.",
           { reply_markup: mainMenu(user.id, lang) }
@@ -123,15 +131,42 @@ export function registerOnboarding(runtime: BotRuntime) {
         return;
       }
 
+      if (parsed.depositPrefillAmount !== null) {
+        await db.setUserState(env.DB, user.id, "deposit_prefill", {
+          prefillAmount: parsed.depositPrefillAmount,
+          createdAt: Date.now(),
+        });
+      } else {
+        await db.clearUserState(env.DB, user.id).catch(() => {});
+      }
+
       const amountLine =
-        lang === "en"
-          ? `💰 Selected amount: *LKR ${parsed.depositPrefillAmount.toLocaleString()}*\n\n`
-          : lang === "ta"
-          ? `💰 தேர்ந்தெடுக்கப்பட்ட தொகை: *LKR ${parsed.depositPrefillAmount.toLocaleString()}*\n\n`
-          : `💰 තෝරාගත් මුදල: *LKR ${parsed.depositPrefillAmount.toLocaleString()}*\n\n`;
+        parsed.depositPrefillAmount !== null
+          ? lang === "en"
+            ? `💰 Selected amount: *LKR ${parsed.depositPrefillAmount.toLocaleString()}*\n\n`
+            : lang === "ta"
+            ? `💰 தேர்ந்தெடுக்கப்பட்ட தொகை: *LKR ${parsed.depositPrefillAmount.toLocaleString()}*\n\n`
+            : `💰 තෝරාගත් මුදල: *LKR ${parsed.depositPrefillAmount.toLocaleString()}*\n\n`
+          : "";
       await ctx.reply(`${amountLine}${dict.selectDepositMethod}`, {
         parse_mode: "Markdown",
         reply_markup: paymentMethodKeyboard("pay_dep", lang),
+      });
+      return;
+    }
+
+    // Direct withdrawal deep-link (/start wd)
+    if (parsed.deepLinkAction === "withdraw") {
+      try {
+        await db.saveUser(env.DB, user.id, user.username || null, user.first_name || null, parsed.referredBy, lang);
+        if (parsed.referredBy && parsed.referredBy !== user.id) {
+          await db.addReferral(env.DB, parsed.referredBy, user.id);
+        }
+        await db.clearUserState(env.DB, user.id);
+      } catch {}
+      await ctx.reply(`STEP 1 OF 5 — METHOD\n\n${dict.selectWithdrawMethod}`, {
+        parse_mode: "Markdown",
+        reply_markup: paymentMethodKeyboard("pay_wd", lang),
       });
       return;
     }

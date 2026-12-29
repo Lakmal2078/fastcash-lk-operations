@@ -357,7 +357,10 @@ export function createAdminCallbacks(runtime: BotRuntime) {
     }
 
     if (data === "admin_clean_logs") {
-      if (!adminIds.has(user.id)) return;
+      if (!hasAdminPermission(env, adminIds, user.id, "cleanup")) {
+        await safeAnswerCallbackQuery(ctx, { text: "Admin access required", show_alert: true });
+        return;
+      }
       await ctx.reply("⏳ Cleaning up Cloudflare R2 logs older than 30 days...");
       const result = await cleanupOldR2Logs(env, 30);
       const kb = new InlineKeyboard()
@@ -389,7 +392,10 @@ export function createAdminCallbacks(runtime: BotRuntime) {
     }
 
     if (data === "admin_stats") {
-      if (!adminIds.has(user.id)) return;
+      if (!hasAdminPermission(env, adminIds, user.id, "stats")) {
+        await safeAnswerCallbackQuery(ctx, { text: "Admin access required", show_alert: true });
+        return;
+      }
       const stats = await db.getStats(env.DB);
       const text = formatAdminStats(stats);
       const kb = new InlineKeyboard()
@@ -411,7 +417,10 @@ export function createAdminCallbacks(runtime: BotRuntime) {
     }
 
     if (data === "admin_pend_deposits") {
-      if (!adminIds.has(user.id)) return;
+      if (!hasAdminPermission(env, adminIds, user.id, "transactions")) {
+        await safeAnswerCallbackQuery(ctx, { text: "Admin access required", show_alert: true });
+        return;
+      }
       const { results } = await db.getPendingDeposits(env.DB);
       if (!results.length) {
         await ctx.reply("✅ No pending deposits at the moment.");
@@ -436,7 +445,10 @@ export function createAdminCallbacks(runtime: BotRuntime) {
     }
 
     if (data === "admin_pend_withdraws") {
-      if (!adminIds.has(user.id)) return;
+      if (!hasAdminPermission(env, adminIds, user.id, "transactions")) {
+        await safeAnswerCallbackQuery(ctx, { text: "Admin access required", show_alert: true });
+        return;
+      }
       const { results } = await db.getPendingWithdrawals(env.DB);
       if (!results.length) {
         await ctx.reply("✅ No pending withdrawals at the moment.");
@@ -482,8 +494,8 @@ export function createAdminCallbacks(runtime: BotRuntime) {
     }
 
     if (data.startsWith("chpost:")) {
-      if (!adminIds.has(user.id)) {
-        await ctx.answerCallbackQuery({ text: "Admin access required", show_alert: true });
+      if (!hasAdminPermission(env, adminIds, user.id, "channel_post")) {
+        await safeAnswerCallbackQuery(ctx, { text: "Admin access required", show_alert: true });
         return;
       }
       const [, action, arg = ""] = data.split(":");
@@ -704,7 +716,10 @@ export function createAdminCallbacks(runtime: BotRuntime) {
     }
 
     if (data === "admin_tips_status") {
-      if (!adminIds.has(user.id)) return;
+      if (!hasAdminPermission(env, adminIds, user.id, "health")) {
+        await safeAnswerCallbackQuery(ctx, { text: "Admin access required", show_alert: true });
+        return;
+      }
       const kb = new InlineKeyboard()
         .text("🔄 Refresh", "admin_tips_status")
         .row()
@@ -795,7 +810,7 @@ export function createAdminCallbacks(runtime: BotRuntime) {
       }
 
       const status = action === "approve" ? "APPROVED" : "REJECTED";
-      const updated = await db.updateDepositStatus(env.DB, id, status);
+      const updated = await db.updateDepositStatus(env.DB, id, status, user.id, rejectionReason);
       if (!updated) {
         await safeAnswerCallbackQuery(ctx, {
           text: "⚠️ මෙම තැන්පතු ඉල්ලීම දැනටමත් වෙනත් Admin කෙනෙකු විසින් සකසා ඇත! (Already processed)",
@@ -871,30 +886,33 @@ export function createAdminCallbacks(runtime: BotRuntime) {
         console.error("Failed to edit admin message:", e);
       }
 
-      // 🔔 Direct Multi-Language Notification to User
-      try {
-        const targetUser = await db.getUser(env.DB, deposit.user_id);
-        const userLang = (targetUser?.language as Language) || "si";
-        const userDict = t(userLang);
-        const colomboDate = new Date().toLocaleString("si-LK", { timeZone: "Asia/Colombo" });
+      // 🔔 Direct Multi-Language Notification to User (respects notify_transactions preference)
+      const depUserSafety = await db.getSafetyPreferences(env.DB, deposit.user_id).catch(() => null);
+      if (Number(depUserSafety?.notify_transactions ?? 1) === 1) {
+        try {
+          const targetUser = await db.getUser(env.DB, deposit.user_id);
+          const userLang = (targetUser?.language as Language) || "si";
+          const userDict = t(userLang);
+          const colomboDate = new Date().toLocaleString("si-LK", { timeZone: "Asia/Colombo" });
 
-        const safePlayerId = escapeCode(deposit.player_id);
-        const userMsg =
-          status === "APPROVED"
-            ? userDict.notifyDepApproved(Number(deposit.amount), safePlayerId, deposit.id, colomboDate)
-            : `${userDict.notifyDepRejected(Number(deposit.amount), safePlayerId, deposit.id, colomboDate)}${rejectionReason ? `\n\n📝 *Reason:* ${escapeMarkdown(rejectionReason)}` : ""}`;
+          const safePlayerId = escapeCode(deposit.player_id);
+          const userMsg =
+            status === "APPROVED"
+              ? userDict.notifyDepApproved(Number(deposit.amount), safePlayerId, deposit.id, colomboDate)
+              : `${userDict.notifyDepRejected(Number(deposit.amount), safePlayerId, deposit.id, colomboDate)}${rejectionReason ? `\n\n📝 *Reason:* ${escapeMarkdown(rejectionReason)}` : ""}`;
 
-        await ctx.api.sendMessage(deposit.user_id, userMsg, { parse_mode: "Markdown" });
-      } catch (notifErr: any) {
-        console.error(`Failed to send notification to user ${deposit.user_id}:`, notifErr);
-        await db.enqueueNotificationDelivery(env.DB, {
-          userId: deposit.user_id,
-          category: "TRANSACTION",
-          referenceType: "DEPOSIT",
-          referenceId: deposit.id,
-          payloadHtml: `💳 <b>Deposit #${deposit.id} ${status}</b> — LKR ${Number(deposit.amount).toLocaleString()}${rejectionReason ? `\nReason: ${escapeHtml(rejectionReason)}` : ""}`,
-          lastError: notifErr?.description || notifErr?.message || "sendMessage_failed",
-        });
+          await ctx.api.sendMessage(deposit.user_id, userMsg, { parse_mode: "Markdown" });
+        } catch (notifErr: any) {
+          console.error(`Failed to send notification to user ${deposit.user_id}:`, notifErr);
+          await db.enqueueNotificationDelivery(env.DB, {
+            userId: deposit.user_id,
+            category: "TRANSACTION",
+            referenceType: "DEPOSIT",
+            referenceId: deposit.id,
+            payloadHtml: `💳 <b>Deposit #${deposit.id} ${status}</b> — LKR ${Number(deposit.amount).toLocaleString()}${rejectionReason ? `\nReason: ${escapeHtml(rejectionReason)}` : ""}`,
+            lastError: notifErr?.description || notifErr?.message || "sendMessage_failed",
+          });
+        }
       }
 
       await safeAnswerCallbackQuery(ctx, { text: `Deposit #${id} ${status}` });
@@ -950,7 +968,7 @@ export function createAdminCallbacks(runtime: BotRuntime) {
       }
 
       const status = action === "approve" ? "APPROVED" : "REJECTED";
-      const updated = await db.updateWithdrawalStatus(env.DB, id, status);
+      const updated = await db.updateWithdrawalStatus(env.DB, id, status, user.id, rejectionReason);
       if (!updated) {
         await safeAnswerCallbackQuery(ctx, {
           text: "⚠️ මෙම මුදල් ලබාගැනීමේ ඉල්ලීම දැනටමත් වෙනත් Admin කෙනෙකු විසින් සකසා ඇත! (Already processed)",
@@ -1018,30 +1036,33 @@ export function createAdminCallbacks(runtime: BotRuntime) {
         console.error("Failed to edit admin message:", e);
       }
 
-      // 🔔 Direct Multi-Language Notification to User
-      try {
-        const targetUser = await db.getUser(env.DB, withdrawal.user_id);
-        const userLang = (targetUser?.language as Language) || "si";
-        const userDict = t(userLang);
-        const colomboDate = new Date().toLocaleString("si-LK", { timeZone: "Asia/Colombo" });
+      // 🔔 Direct Multi-Language Notification to User (respects notify_transactions preference)
+      const wdUserSafety = await db.getSafetyPreferences(env.DB, withdrawal.user_id).catch(() => null);
+      if (Number(wdUserSafety?.notify_transactions ?? 1) === 1) {
+        try {
+          const targetUser = await db.getUser(env.DB, withdrawal.user_id);
+          const userLang = (targetUser?.language as Language) || "si";
+          const userDict = t(userLang);
+          const colomboDate = new Date().toLocaleString("si-LK", { timeZone: "Asia/Colombo" });
 
-        const safePlayerId = escapeCode(withdrawal.player_id);
-        const userMsg =
-          status === "APPROVED"
-            ? userDict.notifyWdApproved(Number(withdrawal.amount), safePlayerId, withdrawal.id, colomboDate)
-            : `${userDict.notifyWdRejected(Number(withdrawal.amount), safePlayerId, withdrawal.id, colomboDate)}${rejectionReason ? `\n\n📝 *Reason:* ${escapeMarkdown(rejectionReason)}` : ""}`;
+          const safePlayerId = escapeCode(withdrawal.player_id);
+          const userMsg =
+            status === "APPROVED"
+              ? userDict.notifyWdApproved(Number(withdrawal.amount), safePlayerId, withdrawal.id, colomboDate)
+              : `${userDict.notifyWdRejected(Number(withdrawal.amount), safePlayerId, withdrawal.id, colomboDate)}${rejectionReason ? `\n\n📝 *Reason:* ${escapeMarkdown(rejectionReason)}` : ""}`;
 
-        await ctx.api.sendMessage(withdrawal.user_id, userMsg, { parse_mode: "Markdown" });
-      } catch (notifErr: any) {
-        console.error(`Failed to send notification to user ${withdrawal.user_id}:`, notifErr);
-        await db.enqueueNotificationDelivery(env.DB, {
-          userId: withdrawal.user_id,
-          category: "TRANSACTION",
-          referenceType: "WITHDRAWAL",
-          referenceId: withdrawal.id,
-          payloadHtml: `💸 <b>Withdrawal #${withdrawal.id} ${status}</b> — LKR ${Number(withdrawal.amount).toLocaleString()}${rejectionReason ? `\nReason: ${escapeHtml(rejectionReason)}` : ""}`,
-          lastError: notifErr?.description || notifErr?.message || "sendMessage_failed",
-        });
+          await ctx.api.sendMessage(withdrawal.user_id, userMsg, { parse_mode: "Markdown" });
+        } catch (notifErr: any) {
+          console.error(`Failed to send notification to user ${withdrawal.user_id}:`, notifErr);
+          await db.enqueueNotificationDelivery(env.DB, {
+            userId: withdrawal.user_id,
+            category: "TRANSACTION",
+            referenceType: "WITHDRAWAL",
+            referenceId: withdrawal.id,
+            payloadHtml: `💸 <b>Withdrawal #${withdrawal.id} ${status}</b> — LKR ${Number(withdrawal.amount).toLocaleString()}${rejectionReason ? `\nReason: ${escapeHtml(rejectionReason)}` : ""}`,
+            lastError: notifErr?.description || notifErr?.message || "sendMessage_failed",
+          });
+        }
       }
 
       await safeAnswerCallbackQuery(ctx, { text: `Withdrawal #${id} ${status}` });
