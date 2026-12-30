@@ -5,6 +5,17 @@ import type { ValueAlertRecord } from "./bestOdds";
 import type { DetailedPerformanceReport } from "./tipsPerformance";
 import { renderTrendsChartSvg } from "./adminChart";
 import { BRAND_LOGO_SVG_COMPACT, BRAND_LOGO_FAVICON_DATA_URI } from "./brandLogo";
+import {
+  ADMIN_LOGIN_CSS,
+  ADMIN_SHELL_CSS,
+  BRAND_TOKENS,
+  renderBrandTokenCss,
+} from "./admin/brandStyles";
+import {
+  renderAdminShellScript,
+  renderAdminSidebar,
+  renderAdminTopbar,
+} from "./admin/shell";
 
 function escapeAttribute(value: string): string {
   return value
@@ -72,51 +83,31 @@ export function renderAdminLoginPage(
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Admin Login — Fast X Cash</title>
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#0C1F1A">
+  <meta name="theme-color" content="${BRAND_TOKENS.bg}">
   <link rel="icon" type="image/png" href="${BRAND_LOGO_FAVICON_DATA_URI}">
   <style${nonceAttr}>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background: #0C1F1A; color: #F4F0E6;
-      font-family: "Noto Sans Sinhala", "Iskoola Pota", "Segoe UI", system-ui, sans-serif;
-      line-height: 1.6; padding: 24px 16px; min-height: 100vh;
-      display: flex; align-items: center; justify-content: center;
-    }
-    .login-card {
-      width: 100%; max-width: 380px; background: #132E27;
-      border: 1px solid rgba(244,240,230,.12); border-radius: 10px; padding: 28px;
-    }
-    .login-card h1 { font-size: 22px; font-weight: 800; margin-bottom: 6px; }
-    .login-card p { color: #8FA59B; font-size: 14px; margin-bottom: 18px; }
-    .auth-input {
-      width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 6px;
-      border: 1px solid rgba(244,240,230,.22); background: #0C1F1A; color: #F4F0E6; font: inherit; font-size: 14px;
-    }
-    .auth-input:focus { outline: 2px solid #F5B700; outline-offset: 2px; }
-    .login-card button {
-      width: 100%; min-height: 44px; margin-top: 12px; border-radius: 6px; border: 0;
-      background: #F5B700; color: #1A1206; font: inherit; font-weight: 700; cursor: pointer;
-    }
-    .login-card a {
-      display: inline-flex; align-items: center; justify-content: center; margin-top: 16px;
-      font-size: 12px; color: #8FA59B; text-decoration: none; min-height: 44px; padding: 10px 4px;
-    }
-    .login-card a:hover { color: #F5B700; }
-</style>
+${ADMIN_LOGIN_CSS}
+  </style>
 </head>
 <body>
-  <div class="login-card">
-    <span style="width:40px; height:40px; display:inline-flex; border-radius:10px; overflow:hidden;">${BRAND_LOGO_SVG_COMPACT}</span>
-    <h1>Admin Login</h1>
-    <p>Enter the admin secret to view the dashboard.</p>
-    ${options.error ? `<p style="color:#f87171; font-size:13px;">${escapeAttribute(options.error)}</p>` : ""}
+  <main class="login-card" aria-labelledby="admin-login-title">
+    <div class="login-brand">
+      <span class="login-logo">${BRAND_LOGO_SVG_COMPACT}</span>
+      <div>
+        <div class="login-brand-name">Fast X Cash</div>
+        <div class="login-brand-sub">Operations Console</div>
+      </div>
+    </div>
+    <h1 id="admin-login-title">Admin Login</h1>
+    <p class="login-subtitle">Enter the admin secret to view the dashboard.</p>
+    ${options.error ? `<p class="login-error" role="alert">${escapeAttribute(options.error)}</p>` : ""}
     <form id="admin-secret-form" method="POST" action="/admin/login">
-      <label class="sr-only" for="admin-secret-input">Admin API secret</label>
-      <input type="password" name="secret" class="auth-input" id="admin-secret-input" placeholder="Enter ADMIN_API_SECRET..." aria-label="Admin API secret" autocomplete="current-password">
-      <button type="submit" id="btn-apply-secret">Sign In</button>
+      <label class="field-label" for="admin-secret-input">Admin API secret</label>
+      <input type="password" name="secret" class="auth-input" id="admin-secret-input" placeholder="Enter ADMIN_API_SECRET..." aria-label="Admin API secret" autocomplete="current-password" required>
+      <button type="submit" class="login-submit" id="btn-apply-secret">Sign In</button>
     </form>
-    <a href="/">← Back to public website</a>
-  </div>
+    <a class="login-back" href="/">← Back to public website</a>
+  </main>
 </body>
 </html>`;
 }
@@ -197,48 +188,49 @@ export function renderAdminPage(
   <title>Admin Dashboard — Fast X Cash</title>
   <meta name="description" content="Operational admin panel and financial trend monitoring for Fast X Cash Telegram bot.">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#0C1F1A">
+  <meta name="theme-color" content="${BRAND_TOKENS.bg}">
   <link rel="icon" type="image/png" href="${BRAND_LOGO_FAVICON_DATA_URI}">
   <link rel="alternate icon" type="image/png" sizes="64x64" href="/favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="/logo.png">
   <style${nonceAttr}>
     /* ==========================================================
-       Fast X Cash — Admin Ledger
-       Direction: a dark pitch-green trading ledger. Gold marks
-       actions, red marks losses, numbers sit in tabular columns.
+       Fast X Cash — Admin Console
+       Shared brand tokens from src/brandIdentity.json via
+       src/admin/brandStyles.ts with responsive sidebar shell.
        ========================================================== */
     :root {
-      --pitch: #0C1F1A;
-      --pitch-2: #102A23;
-      --card: #132E27;
-      --card-2: #0F2620;
-      --chalk: #F4F0E6;
-      --chalk-2: #CFC9BA;
-      --faint: #8FA59B;
-      --line: rgba(244, 240, 230, 0.12);
-      --line-strong: rgba(244, 240, 230, 0.22);
-      --gold: #F5B700;
-      --gold-ink: #1A1206;
-      --win: #7BD389;
-      --loss: #E4572E;
-      --info: #7FB7E0;
-      --radius: 6px;
-      --radius-lg: 10px;
-      --sans: "Noto Sans Sinhala", "Iskoola Pota", "Segoe UI", system-ui, -apple-system, sans-serif;
-      --num: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+${renderBrandTokenCss()}
+      --pitch: var(--fx-bg);
+      --pitch-2: var(--fx-bg-elevated);
+      --card: var(--fx-surface);
+      --card-2: var(--fx-surface-alt);
+      --chalk: var(--fx-white);
+      --chalk-2: var(--fx-muted);
+      --faint: var(--fx-faint);
+      --line: var(--fx-border);
+      --line-strong: var(--fx-border-strong);
+      --gold: var(--fx-lime);
+      --gold-ink: var(--fx-lime-ink);
+      --win: var(--fx-positive);
+      --loss: var(--fx-negative);
+      --info: var(--fx-blue);
+      --radius: var(--fx-radius);
+      --radius-lg: var(--fx-radius-lg);
+      --sans: var(--fx-sans);
+      --num: var(--fx-num);
     }
 
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { max-width: 100%; overflow-x: clip; }
-    html { scroll-padding-top: 16px; }
+    html { scroll-padding-top: 72px; }
     body {
       background: var(--pitch);
-      background-image: radial-gradient(1200px 500px at 85% -10%, rgba(245, 183, 0, 0.06), transparent 60%);
+      background-image: radial-gradient(1100px 460px at 85% -10%, rgba(40, 181, 255, 0.08), transparent 60%);
       color: var(--chalk);
       font-family: var(--sans);
       font-size: 15px;
       line-height: 1.6;
-      padding: 28px 18px 48px;
+      padding: 0;
       min-height: 100vh;
     }
     :focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 4px; }
@@ -247,6 +239,8 @@ export function renderAdminPage(
     }
 
     .container { width: 100%; max-width: 1180px; margin: 0 auto; }
+
+${ADMIN_SHELL_CSS}
 
     /* ---------- Cards ---------- */
     .card {
@@ -632,6 +626,12 @@ export function renderAdminPage(
   </style>
 </head>
 <body>
+  <a class="admin-skip-link" href="#admin-main">Skip to dashboard content</a>
+  <div class="admin-shell" id="admin-shell">
+  ${renderAdminSidebar(BRAND_LOGO_SVG_COMPACT, "overview")}
+  <div class="admin-shell-main">
+  ${renderAdminTopbar({ isAuthorized, activeLabel: "Overview" })}
+  <main id="admin-main" class="admin-content">
   <div class="container">
     <!-- Header -->
     <header class="header-bar" id="admin-header">
@@ -1357,13 +1357,11 @@ Tap 'Start' below to begin now! 👇</div>
       </div>
     </div>
   </div>
+  </main>
+  </div>
+  </div>
 
-  <nav class="mobile-dashboard-nav" aria-label="Dashboard quick navigation">
-    <a href="#admin-header"><span aria-hidden="true">⌂</span><span>Overview</span></a>
-    <a href="#section-trends"><span aria-hidden="true">⌁</span><span>Analytics</span></a>
-    <a href="#section-r2-analytics"><span aria-hidden="true">◈</span><span>Storage</span></a>
-    <a href="#section-tickets"><span aria-hidden="true">✉</span><span>Support</span></a>
-  </nav>
+  ${renderAdminShellScript(nonceAttr)}
 
   <script${nonceAttr}>
   (function(){

@@ -1,4 +1,5 @@
 import type { DailyTrendItem } from "./types";
+import { BRAND_CHART_COLORS } from "./admin/brandStyles";
 
 export interface ChartOptions {
   metric?: "volume" | "count";
@@ -131,8 +132,8 @@ export function renderTrendsChartSvg(
       const label = isVolume ? `LKR ${formatCurrency(tick)}` : String(Math.round(tick));
       return `
       <g class="tick-y" transform="translate(0, ${y.toFixed(1)})">
-        <line x1="0" x2="${innerWidth}" stroke="rgba(255,255,255,0.07)" stroke-dasharray="3,3" />
-        <text x="-12" y="4" fill="#94a3b8" font-size="11" font-weight="500" text-anchor="end" font-family="system-ui, -apple-system, sans-serif">${label}</text>
+        <line x1="0" x2="${innerWidth}" stroke="${BRAND_CHART_COLORS.gridLine}" stroke-dasharray="3,3" />
+        <text x="-12" y="4" fill="${BRAND_CHART_COLORS.axisText}" font-size="11" font-weight="500" text-anchor="end" font-family="system-ui, -apple-system, sans-serif">${label}</text>
       </g>`;
     })
     .join("\n");
@@ -143,8 +144,8 @@ export function renderTrendsChartSvg(
       const x = getX(i);
       return `
       <g class="tick-x" transform="translate(${x.toFixed(1)}, ${innerHeight})">
-        <line y1="0" y2="6" stroke="rgba(255,255,255,0.2)" />
-        <text y="22" fill="#94a3b8" font-size="11" font-weight="500" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif">${d.label}</text>
+        <line y1="0" y2="6" stroke="${BRAND_CHART_COLORS.axisLine}" />
+        <text y="22" fill="${BRAND_CHART_COLORS.axisText}" font-size="11" font-weight="500" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif">${d.label}</text>
       </g>`;
     })
     .join("\n");
@@ -169,12 +170,12 @@ export function renderTrendsChartSvg(
         <line class="hover-guide" x1="${x.toFixed(1)}" y1="0" x2="${x.toFixed(1)}" y2="${innerHeight}" stroke="rgba(255,255,255,0.15)" stroke-dasharray="2,2" opacity="0" pointer-events="none" />
         
         <!-- Deposit dot -->
-        <circle cx="${x.toFixed(1)}" cy="${depY.toFixed(1)}" r="4.5" fill="#10b981" stroke="#064e3b" stroke-width="2">
+        <circle cx="${x.toFixed(1)}" cy="${depY.toFixed(1)}" r="4.5" fill="${BRAND_CHART_COLORS.deposits}" stroke="${BRAND_CHART_COLORS.surface}" stroke-width="2">
           <title>${d.label} Deposits: ${depText}</title>
         </circle>
 
         <!-- Withdrawal dot -->
-        <circle cx="${x.toFixed(1)}" cy="${wdY.toFixed(1)}" r="4.5" fill="#f59e0b" stroke="#78350f" stroke-width="2">
+        <circle cx="${x.toFixed(1)}" cy="${wdY.toFixed(1)}" r="4.5" fill="${BRAND_CHART_COLORS.withdrawals}" stroke="${BRAND_CHART_COLORS.surface}" stroke-width="2">
           <title>${d.label} Withdrawals: ${wdText}</title>
         </circle>
       </g>`;
@@ -192,18 +193,20 @@ export function renderTrendsChartSvg(
     ? `${net >= 0 ? "+" : "-"}LKR ${formatCurrency(Math.abs(net))}`
     : `${net >= 0 ? "+" : ""}${net}`;
 
-  return `<svg id="d3-trends-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalWidth} ${totalHeight}" width="100%" height="auto" style="overflow: visible; display: block;">
+  return `<svg id="d3-trends-svg" role="img" aria-labelledby="d3-trends-title d3-trends-desc" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalWidth} ${totalHeight}" width="100%" height="auto" style="overflow: visible; display: block;">
+  <title id="d3-trends-title">Daily ${isVolume ? "Financial Volume (LKR)" : "Transaction Volume (Count)"}</title>
+  <desc id="d3-trends-desc">Deposits ${depSummary}, Withdrawals ${wdSummary}, Net ${netSummary} over ${data.length} days.</desc>
   <defs>
     <!-- Deposit Gradient -->
     <linearGradient id="d3-dep-grad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0.32" />
-      <stop offset="100%" stop-color="#10b981" stop-opacity="0.0" />
+      <stop offset="0%" stop-color="${BRAND_CHART_COLORS.deposits}" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="${BRAND_CHART_COLORS.deposits}" stop-opacity="0.0" />
     </linearGradient>
 
     <!-- Withdrawal Gradient -->
     <linearGradient id="d3-wd-grad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.28" />
-      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.0" />
+      <stop offset="0%" stop-color="${BRAND_CHART_COLORS.withdrawals}" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="${BRAND_CHART_COLORS.withdrawals}" stop-opacity="0.0" />
     </linearGradient>
 
     <!-- Drop Shadow Filter -->
@@ -215,23 +218,23 @@ export function renderTrendsChartSvg(
   <!-- Chart Header & Legend -->
   <g class="chart-header">
     <!-- Metric Label -->
-    <text x="${margin.left}" y="24" fill="#f8fafc" font-size="14" font-weight="700" font-family="system-ui, -apple-system, sans-serif">
+    <text x="${margin.left}" y="24" fill="${BRAND_CHART_COLORS.titleText}" font-size="14" font-weight="700" font-family="system-ui, -apple-system, sans-serif">
       Daily ${isVolume ? "Financial Volume (LKR)" : "Transaction Volume (Count)"}
     </text>
-    <text x="${margin.left}" y="40" fill="#94a3b8" font-size="11" font-weight="400" font-family="system-ui, -apple-system, sans-serif">
-      Net Cashflow: <tspan fill="${net >= 0 ? "#10b981" : "#ef4444"}" font-weight="600">${netSummary}</tspan> (${data.length} day trend)
+    <text x="${margin.left}" y="40" fill="${BRAND_CHART_COLORS.axisText}" font-size="11" font-weight="400" font-family="system-ui, -apple-system, sans-serif">
+      Net Cashflow: <tspan fill="${net >= 0 ? BRAND_CHART_COLORS.netPositive : BRAND_CHART_COLORS.netNegative}" font-weight="600">${netSummary}</tspan> (${data.length} day trend)
     </text>
 
     <!-- Legend (Deposits) -->
     <g transform="translate(${totalWidth - margin.right - 270}, 22)">
-      <circle cx="0" cy="-4" r="5" fill="#10b981" />
-      <text x="12" y="0" fill="#e2e8f0" font-size="12" font-weight="600" font-family="system-ui, -apple-system, sans-serif">Deposits: <tspan fill="#10b981">${depSummary}</tspan></text>
+      <circle cx="0" cy="-4" r="5" fill="${BRAND_CHART_COLORS.deposits}" />
+      <text x="12" y="0" fill="${BRAND_CHART_COLORS.legendText}" font-size="12" font-weight="600" font-family="system-ui, -apple-system, sans-serif">Deposits: <tspan fill="${BRAND_CHART_COLORS.deposits}">${depSummary}</tspan></text>
     </g>
 
     <!-- Legend (Withdrawals) -->
     <g transform="translate(${totalWidth - margin.right - 120}, 22)">
-      <circle cx="0" cy="-4" r="5" fill="#f59e0b" />
-      <text x="12" y="0" fill="#e2e8f0" font-size="12" font-weight="600" font-family="system-ui, -apple-system, sans-serif">Withdrawals: <tspan fill="#f59e0b">${wdSummary}</tspan></text>
+      <circle cx="0" cy="-4" r="5" fill="${BRAND_CHART_COLORS.withdrawals}" />
+      <text x="12" y="0" fill="${BRAND_CHART_COLORS.legendText}" font-size="12" font-weight="600" font-family="system-ui, -apple-system, sans-serif">Withdrawals: <tspan fill="${BRAND_CHART_COLORS.withdrawals}">${wdSummary}</tspan></text>
     </g>
   </g>
 
@@ -243,15 +246,15 @@ export function renderTrendsChartSvg(
     </g>
 
     <!-- Base zero axis -->
-    <line x1="0" y1="${innerHeight}" x2="${innerWidth}" y2="${innerHeight}" stroke="rgba(255,255,255,0.15)" stroke-width="1.5" />
+    <line x1="0" y1="${innerHeight}" x2="${innerWidth}" y2="${innerHeight}" stroke="${BRAND_CHART_COLORS.axisLine}" stroke-width="1.5" />
 
     <!-- Withdrawal Area & Line -->
     <path d="${wdAreaPath}" fill="url(#d3-wd-grad)" />
-    <path d="${wdLinePath}" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="${wdLinePath}" fill="none" stroke="${BRAND_CHART_COLORS.withdrawalsStroke}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
 
     <!-- Deposit Area & Line -->
     <path d="${depAreaPath}" fill="url(#d3-dep-grad)" />
-    <path d="${depLinePath}" fill="none" stroke="#10b981" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="${depLinePath}" fill="none" stroke="${BRAND_CHART_COLORS.deposits}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
 
     <!-- X Axis Ticks & Labels -->
     <g class="axis-x">
