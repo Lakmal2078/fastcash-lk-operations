@@ -16,6 +16,7 @@ import {
   renderAdminSidebar,
   renderAdminTopbar,
 } from "./admin/shell";
+import { renderStateBanner } from "./admin/components";
 
 function escapeAttribute(value: string): string {
   return value
@@ -31,6 +32,7 @@ function escapeText(value: string): string {
 
 export interface AdminPageData {
   stats: SystemStats;
+  statsAvailable?: boolean;
   trends: DailyTrendItem[];
   days: number;
   metric: "volume" | "count";
@@ -38,6 +40,7 @@ export interface AdminPageData {
   r2Analytics?: R2StorageAnalytics;
   tickets?: any[];
   alerts?: any[];
+  alertsAvailable?: boolean;
   tips?: any[];
   funnel?: AttributionFunnelStats;
   channelGrowth?: {
@@ -119,7 +122,7 @@ export function renderAdminPage(
   nonce?: string
 ): string {
   const nonceAttr = nonce ? ` nonce="${escapeAttribute(nonce)}"` : "";
-  const { stats, trends, days, metric, isAuthorized, tickets = [], alerts = [], r2Analytics, funnel, oddsBudget, tipsPerformance, recentValueAlerts = [], oddsMonitor, channelGrowth } = data;
+  const { stats, statsAvailable = true, trends, days, metric, isAuthorized, tickets = [], alerts = [], alertsAvailable = true, r2Analytics, funnel, oddsBudget, tipsPerformance, recentValueAlerts = [], oddsMonitor, channelGrowth } = data;
   const r2 = r2Analytics || {
     configured: false,
     bucket: "chat-media",
@@ -664,31 +667,32 @@ ${ADMIN_SHELL_CSS}
     </div>
 
     <!-- KPI Grid -->
+    ${statsAvailable ? "" : `<div style="margin-bottom:14px;">${renderStateBanner("error", "Summary metrics are temporarily unavailable (database query failed). Zero values are suppressed.")}</div>`}
     <div class="kpi-grid">
       <div class="kpi-card" id="kpi-users">
         <div class="kpi-label">👥 Total Users</div>
-        <div class="kpi-value">${stats.totalUsers.toLocaleString()}</div>
-        <div class="kpi-sub">+${stats.todayUsers.toLocaleString()} today</div>
+        <div class="kpi-value">${statsAvailable ? stats.totalUsers.toLocaleString() : "Unavailable"}</div>
+        <div class="kpi-sub">${statsAvailable ? `+${stats.todayUsers.toLocaleString()} today` : "Data unavailable"}</div>
       </div>
 
       <div class="kpi-card" id="kpi-deposits">
         <div class="kpi-label" style="color: #34d399;">💰 Approved Deposits</div>
-        <div class="kpi-value" style="color: #10b981;">LKR ${stats.approvedDepositsVolume.toLocaleString()}</div>
-        <div class="kpi-sub">${stats.approvedDepositsCount.toLocaleString()} approved · ${stats.pendingDeposits} pending</div>
+        <div class="kpi-value" style="color: #10b981;">${statsAvailable ? `LKR ${stats.approvedDepositsVolume.toLocaleString()}` : "Unavailable"}</div>
+        <div class="kpi-sub">${statsAvailable ? `${stats.approvedDepositsCount.toLocaleString()} approved · ${stats.pendingDeposits} pending` : "Data unavailable"}</div>
       </div>
 
       <div class="kpi-card" id="kpi-withdrawals">
         <div class="kpi-label" style="color: #fbbf24;">💸 Approved Withdrawals</div>
-        <div class="kpi-value" style="color: #f59e0b;">LKR ${stats.approvedWithdrawalsVolume.toLocaleString()}</div>
-        <div class="kpi-sub">${stats.approvedWithdrawalsCount.toLocaleString()} approved · ${stats.pendingWithdrawals} pending</div>
+        <div class="kpi-value" style="color: #f59e0b;">${statsAvailable ? `LKR ${stats.approvedWithdrawalsVolume.toLocaleString()}` : "Unavailable"}</div>
+        <div class="kpi-sub">${statsAvailable ? `${stats.approvedWithdrawalsCount.toLocaleString()} approved · ${stats.pendingWithdrawals} pending` : "Data unavailable"}</div>
       </div>
 
       <div class="kpi-card" id="kpi-net">
         <div class="kpi-label" style="color: #38bdf8;">⚖️ Net Cashflow</div>
-        <div class="kpi-value" style="color: ${stats.approvedDepositsVolume >= stats.approvedWithdrawalsVolume ? '#10b981' : '#f43f5e'};">
-          LKR ${(stats.approvedDepositsVolume - stats.approvedWithdrawalsVolume).toLocaleString()}
+        <div class="kpi-value" style="color: ${!statsAvailable ? "#94a3b8" : stats.approvedDepositsVolume >= stats.approvedWithdrawalsVolume ? "#10b981" : "#f43f5e"};">
+          ${statsAvailable ? `LKR ${(stats.approvedDepositsVolume - stats.approvedWithdrawalsVolume).toLocaleString()}` : "Unavailable"}
         </div>
-        <div class="kpi-sub">Today Deposits: LKR ${stats.todayDepositsVolume.toLocaleString()}</div>
+        <div class="kpi-sub">${statsAvailable ? `Today Deposits: LKR ${stats.todayDepositsVolume.toLocaleString()}` : "Data unavailable"}</div>
       </div>
     </div>
 
@@ -1351,8 +1355,8 @@ Tap 'Start' below to begin now! 👇</div>
         <p style="font-size: 13px; color: #94a3b8; margin-bottom: 12px;">
           D1 SQLite database active, rate limiting enabled, and cryptographic fraud detection online.
         </p>
-        <div style="font-size: 13px; color: ${alerts.length === 0 ? '#10b981' : '#f59e0b'};">
-          ${alerts.length === 0 ? '✓ All financial operations and bot webhooks running normal.' : `⚠️ ${alerts.length} operational alerts pending review.`}
+        <div style="font-size: 13px; color: ${!alertsAvailable ? '#fca5a5' : alerts.length === 0 ? '#10b981' : '#f59e0b'};">
+          ${!alertsAvailable ? renderStateBanner("error", "Operational alerts unavailable — database query failed.") : alerts.length === 0 ? '✓ All financial operations and bot webhooks running normal.' : `⚠️ ${alerts.length} operational alerts pending review.`}
         </div>
       </div>
     </div>
