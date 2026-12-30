@@ -30,3 +30,17 @@ export function renderStatusBadge(label: string, tone: "positive" | "negative" |
   };
   return `<span class="badge" style="${toneStyle[tone]}">${escapeHtml(label)}</span>`;
 }
+
+/**
+ * Masks bank/wallet/contact env values for authenticated admin HTML so full
+ * account numbers, phone numbers, or instructions are never exposed in markup.
+ */
+export function maskPaymentSetting(raw?: string | null): string {
+  const value = (raw || "").trim();
+  if (!value) return "Not Configured";
+  const compact = value.replace(/\s+/g, "");
+  if (compact.length >= 6) {
+    return `Configured (••••${compact.slice(-4)})`;
+  }
+  return "Configured";
+}

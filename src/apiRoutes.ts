@@ -94,6 +94,7 @@ import { getDetailedPerformanceReport } from "./tipsPerformance";
 import { checkTelegramBotConnection, checkTelegramSystemHealth } from "./telegramStatus";
 import { handleMiniAppApiRequest } from "./miniAppRoutes";
 import { renderAdminPage, renderAdminLoginPage } from "./adminPage";
+import { maskPaymentSetting } from "./admin/components";
 import { renderPrivacyPage } from "./privacyPage";
 
 export interface OddsMonitorSummary {
@@ -1434,26 +1435,32 @@ export async function handleApiRequest(
     const safeDays = parseBoundedInt(url.searchParams.get("days"), 7, 1, 90);
     const metricParam = url.searchParams.get("metric") === "count" ? "count" : "volume";
 
-    const emptyStats: SystemStats = {
-      totalUsers: 0,
-      todayUsers: 0,
-      pendingDeposits: 0,
-      approvedDepositsCount: 0,
-      approvedDepositsVolume: 0,
-      rejectedDepositsCount: 0,
-      pendingWithdrawals: 0,
-      approvedWithdrawalsCount: 0,
-      approvedWithdrawalsVolume: 0,
-      rejectedWithdrawalsCount: 0,
-      todayDepositsVolume: 0,
-      todayWithdrawalsVolume: 0,
-    };
+function emptyAdminStats(): SystemStats {
+  return {
+    totalUsers: 0,
+    todayUsers: 0,
+    pendingDeposits: 0,
+    approvedDepositsCount: 0,
+    approvedDepositsVolume: 0,
+    rejectedDepositsCount: 0,
+    pendingWithdrawals: 0,
+    approvedWithdrawalsCount: 0,
+    approvedWithdrawalsVolume: 0,
+    rejectedWithdrawalsCount: 0,
+    todayDepositsVolume: 0,
+    todayWithdrawalsVolume: 0,
+  };
+}
 
     try {
-      const [stats, trends, dashboard, r2Analytics, funnel, oddsBudget, tipsPerformance, recentValueAlerts, oddsMonitor, channelGrowth] = await Promise.all([
-        getStats(env.DB).catch(() => emptyStats),
+      const [statsRes, trends, dashboardRes, r2Analytics, funnel, oddsBudget, tipsPerformance, recentValueAlerts, oddsMonitor, channelGrowth] = await Promise.all([
+        getStats(env.DB)
+          .then((data) => ({ ok: true as const, data }))
+          .catch(() => ({ ok: false as const, data: emptyAdminStats() })),
         getDailyFinancialTrends(env.DB, safeDays).catch(() => []),
-        getOperationsDashboard(env.DB).catch(() => null),
+        getOperationsDashboard(env.DB)
+          .then((data) => ({ ok: true as const, data }))
+          .catch(() => ({ ok: false as const, data: null })),
         getR2StorageAnalytics(env).catch(() => undefined),
         getAttributionFunnelStats(env.DB, safeDays).catch(() => undefined),
         getMonthlyCreditSummary(env).catch(() => undefined),
@@ -1463,12 +1470,16 @@ export async function handleApiRequest(
         getChannelGrowthAnalytics(env.DB, safeDays).catch(() => undefined),
       ]);
 
+      const stats = statsRes.data;
+      const dashboard = dashboardRes.data;
+
       const nonce = crypto.randomUUID().replace(/-/g, "");
       const html = renderAdminPage(
         env,
         request,
         {
           stats,
+          statsAvailable: statsRes.ok,
           trends,
           days: safeDays,
           metric: metricParam,
@@ -1476,6 +1487,7 @@ export async function handleApiRequest(
           r2Analytics,
           tickets: dashboard?.tickets || [],
           alerts: dashboard?.alerts || [],
+          alertsAvailable: dashboardRes.ok,
           tips: dashboard?.tips || [],
           funnel,
           oddsBudget,
@@ -1484,13 +1496,13 @@ export async function handleApiRequest(
           oddsMonitor,
           channelGrowth,
           paymentMethods: {
-            bank: env.BANK_DETAILS || "Not Configured",
-            ezcash: env.EZCASH_NUMBER || "Not Configured",
-            mcash: env.MCASH_NUMBER || "Not Configured",
-            frimi: env.FRIMI_NUMBER || "Not Configured",
-            ipay: env.IPAY_NUMBER || "Not Configured",
-            whatsapp: env.WHATSAPP_NUMBER || "Not Configured",
-          }
+            bank: maskPaymentSetting(env.BANK_DETAILS),
+            ezcash: maskPaymentSetting(env.EZCASH_NUMBER),
+            mcash: maskPaymentSetting(env.MCASH_NUMBER),
+            frimi: maskPaymentSetting(env.FRIMI_NUMBER),
+            ipay: maskPaymentSetting(env.IPAY_NUMBER),
+            whatsapp: maskPaymentSetting(env.WHATSAPP_NUMBER),
+          },
         },
         nonce
       );
