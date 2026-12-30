@@ -344,7 +344,12 @@ export async function handleMiniAppApiRequest(
     if (!ticket || Number(ticket.user_id) !== userId) {
       return miniAppJson({ ok: false, error: "Ticket not found" }, 404);
     }
-    const messages = await getSupportTicketMessages(env.DB, ticketId, 30);
+    let messages: any[];
+    try {
+      messages = await getSupportTicketMessages(env.DB, ticketId, 30);
+    } catch {
+      return miniAppJson({ ok: false, error: "Ticket messages are temporarily unavailable" }, 503);
+    }
     return miniAppJson({
       ok: true,
       refreshedAt: new Date().toISOString(),

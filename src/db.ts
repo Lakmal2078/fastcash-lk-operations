@@ -1681,7 +1681,8 @@ export async function addSupportTicketMessage(
   senderRole: "USER" | "ADMIN",
   senderId: number,
   message: string,
-  attachmentR2Url: string | null = null
+  attachmentR2Url: string | null = null,
+  nextStatusOverride?: "OPEN" | "PENDING" | "CLOSED"
 ): Promise<void> {
   const cleanMsg = message.trim().slice(0, 4000);
   await database
@@ -1691,31 +1692,29 @@ export async function addSupportTicketMessage(
     )
     .bind(ticketId, senderRole, senderId, cleanMsg, attachmentR2Url)
     .run();
-  const nextStatus = senderRole === "ADMIN" ? "PENDING" : "OPEN";
+  const nextStatus = nextStatusOverride ?? (senderRole === "ADMIN" ? "PENDING" : "OPEN");
   await database
     .prepare(
       `UPDATE support_tickets
-       SET status = ?, admin_reply = CASE WHEN ? = 'ADMIN' THEN ? ELSE admin_reply END,
+       SET status = ?,
+           closed_at = CASE WHEN ? = 'CLOSED' THEN datetime('now') ELSE NULL END,
+           admin_reply = CASE WHEN ? = 'ADMIN' THEN ? ELSE admin_reply END,
            assigned_admin_id = CASE WHEN ? = 'ADMIN' THEN ? ELSE assigned_admin_id END,
            updated_at = datetime('now')
        WHERE id = ?`
     )
-    .bind(nextStatus, senderRole, cleanMsg, senderRole, senderId, ticketId)
+    .bind(nextStatus, nextStatus, senderRole, cleanMsg, senderRole, senderId, ticketId)
     .run();
 }
 
 export async function getSupportTicketMessages(database: D1Database, ticketId: number, limit = 20): Promise<any[]> {
-  try {
-    const res = await database
-      .prepare(
-        `SELECT * FROM support_ticket_messages WHERE ticket_id = ? ORDER BY created_at ASC, id ASC LIMIT ?`
-      )
-      .bind(ticketId, Math.max(1, Math.min(limit, 50)))
-      .all<any>();
-    return res.results || [];
-  } catch {
-    return [];
-  }
+  const res = await database
+    .prepare(
+      `SELECT * FROM support_ticket_messages WHERE ticket_id = ? ORDER BY created_at ASC, id ASC LIMIT ?`
+    )
+    .bind(ticketId, Math.max(1, Math.min(limit, 50)))
+    .all<any>();
+  return res.results || [];
 }
 
 export async function setSupportTicketStatus(

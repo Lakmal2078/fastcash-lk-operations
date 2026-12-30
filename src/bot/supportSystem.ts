@@ -122,7 +122,18 @@ export async function renderTicketThread(
     return;
   }
 
-  const messages = await db.getSupportTicketMessages(ctx.env.DB, ticketId, 15);
+  let messages: any[];
+  try {
+    messages = await db.getSupportTicketMessages(ctx.env.DB, ticketId, 15);
+  } catch {
+    await replyOrEdit(
+      ctx,
+      "⚠️ Support ticket history is temporarily unavailable. Please try again shortly.",
+      { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("⬅️ Back", isAdminView ? "admin_tickets" : "ticket:list") },
+      isEdit
+    );
+    return;
+  }
   const threadLines: string[] = [];
 
   if (messages.length > 0) {

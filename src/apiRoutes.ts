@@ -77,7 +77,7 @@ import {
   createAdminSessionToken,
   hasValidAdminSession,
 } from "./adminSession";
-import { getStats, getOperationsDashboard, getDailyFinancialTrends, getSupportTickets, updateSupportTicket, addSupportTicketMessage, createScheduledChannelPost, recordAnalyticsEvent, getAttributionFunnelStats, getChannelGrowthAnalytics, saveTrackedChannelInvite, consumeRateLimitBuckets, getRateLimitBucket, recordRateLimitFailure, clearRateLimitBucket } from "./db";
+import { getStats, getOperationsDashboard, getDailyFinancialTrends, getSupportTickets, getSupportTicketById, setSupportTicketStatus, addSupportTicketMessage, createScheduledChannelPost, recordAnalyticsEvent, getAttributionFunnelStats, getChannelGrowthAnalytics, saveTrackedChannelInvite, consumeRateLimitBuckets, getRateLimitBucket, recordRateLimitFailure, clearRateLimitBucket } from "./db";
 
 function parseBoundedInt(raw: string | null, fallback: number, min: number, max: number): number {
   const parsed = Number.parseInt(raw || "", 10);
@@ -1513,42 +1513,64 @@ export async function handleApiRequest(
     }
 
     if (method === "GET") {
-      const statusParam = url.searchParams.get("status") as "OPEN" | "PENDING" | "CLOSED" | null;
-      const tickets = await getSupportTickets(env.DB, statusParam || undefined);
-      return json({ ok: true, tickets });
+      const rawStatus = url.searchParams.get("status");
+      let statusFilter: "OPEN" | "PENDING" | "CLOSED" | undefined;
+      if (rawStatus !== null && rawStatus.trim() !== "") {
+        const normalized = rawStatus.trim().toUpperCase();
+        if (normalized !== "OPEN" && normalized !== "PENDING" && normalized !== "CLOSED") {
+          return json({ ok: false, error: "status must be OPEN, PENDING, or CLOSED" }, 400);
+        }
+        statusFilter = normalized;
+      }
+      try {
+        const tickets = await getSupportTickets(env.DB, statusFilter);
+        return json({ ok: true, tickets });
+      } catch {
+        return json({ ok: false, error: "Support tickets are temporarily unavailable" }, 503);
+      }
     }
 
     if (method === "PATCH") {
+      let body: { id?: number; status?: string; reply?: unknown };
       try {
-        const body = (await request.json()) as {
-          id?: number;
-          status?: "OPEN" | "PENDING" | "CLOSED";
-          reply?: string;
-        };
-
-        if (!body.id || !Number.isSafeInteger(body.id) || body.id <= 0 || !body.status) {
-          return json({ ok: false, error: "Valid id and status are required" }, 400);
-        }
-        if (body.status !== "OPEN" && body.status !== "PENDING" && body.status !== "CLOSED") {
-          return json({ ok: false, error: "status must be OPEN, PENDING, or CLOSED" }, 400);
-        }
-
-        const trimmedReply = typeof body.reply === "string" && body.reply.trim() ? body.reply.trim() : null;
-        // HTTP admin access uses one shared credential, not an individually
-        // authenticated Telegram identity. Record the shared actor sentinel.
-        const updated = await updateSupportTicket(
-          env.DB,
-          body.id,
-          body.status,
-          trimmedReply,
-          0
-        );
-        if (updated && trimmedReply) {
-          await addSupportTicketMessage(env.DB, body.id, "ADMIN", 0, trimmedReply).catch(() => {});
-        }
-        return json({ ok: updated }, updated ? 200 : 404);
+        body = (await request.json()) as { id?: number; status?: string; reply?: unknown };
       } catch {
         return json({ ok: false, error: "Invalid JSON" }, 400);
+      }
+
+      if (!body.id || !Number.isSafeInteger(body.id) || body.id <= 0 || !body.status) {
+        return json({ ok: false, error: "Valid id and status are required" }, 400);
+      }
+      if (body.status !== "OPEN" && body.status !== "PENDING" && body.status !== "CLOSED") {
+        return json({ ok: false, error: "status must be OPEN, PENDING, or CLOSED" }, 400);
+      }
+      if (body.reply !== undefined && body.reply !== null && typeof body.reply !== "string") {
+        return json({ ok: false, error: "reply must be a string" }, 400);
+      }
+      const trimmedReply = typeof body.reply === "string" && body.reply.trim() ? body.reply.trim() : null;
+      if (trimmedReply && trimmedReply.length > 4000) {
+        return json({ ok: false, error: "reply must be 4000 characters or fewer" }, 400);
+      }
+
+      try {
+        if (trimmedReply) {
+          const existing = await getSupportTicketById(env.DB, body.id);
+          if (!existing) {
+            return json({ ok: false, error: "Ticket not found" }, 404);
+          }
+          // HTTP admin access uses one shared credential, not an individually
+          // authenticated Telegram identity. Record the shared actor sentinel.
+          await addSupportTicketMessage(env.DB, body.id, "ADMIN", 0, trimmedReply, null, body.status);
+          return json({ ok: true, id: body.id, status: body.status, replySaved: true });
+        }
+
+        const updated = await setSupportTicketStatus(env.DB, body.id, body.status);
+        return json(
+          updated ? { ok: true, id: body.id, status: body.status, replySaved: false } : { ok: false, error: "Ticket not found" },
+          updated ? 200 : 404
+        );
+      } catch {
+        return json({ ok: false, error: "Failed to update support ticket" }, 503);
       }
     }
 
