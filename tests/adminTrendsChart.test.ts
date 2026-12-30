@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderTrendsChartSvg } from "../src/adminChart";
+import brandIdentity from "../src/brandIdentity.json";
 import { renderAdminPage } from "../src/adminPage";
 import { handleApiRequest } from "../src/apiRoutes";
 import type { DailyTrendItem, Env, SystemStats } from "../src/types";
@@ -93,8 +94,8 @@ describe("D3 Trends Chart Generation", () => {
     expect(svg).toContain('id="d3-trends-svg"');
     expect(svg).toContain("d3-dep-grad");
     expect(svg).toContain("d3-wd-grad");
-    expect(svg).toContain("#10b981"); // Deposit green
-    expect(svg).toContain("#f59e0b"); // Withdrawal orange
+    expect(svg).toContain(brandIdentity.colors.positive); // Deposit positive token
+    expect(svg).toContain(brandIdentity.colors.pending); // Withdrawal pending token
     expect(svg).toContain("Daily Financial Volume (LKR)");
     expect(svg).toContain("Sep 10");
     expect(svg).toContain("Sep 11");

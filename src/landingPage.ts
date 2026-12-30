@@ -5,6 +5,7 @@ import { getContactConfig } from "./config";
 import { contactLinkStyles, renderContactLinks } from "./contactLinks";
 import { publicTipsClientScript } from "./publicTips";
 import { landingPath, makeLangUrl, trustedPublicBaseUrl, type Lang } from "./pageShell";
+import { renderBrandTokenCss } from "./admin/brandStyles";
 
 const BOT_FALLBACK = "fast_1xbetcash_bot";
 const CHANNEL_FALLBACK = "https://t.me/fast_xbet_official_tips";
@@ -733,6 +734,7 @@ ${cfAnalyticsScript}
        set in Noto Sans Sinhala with a serif display face.
        ========================================================== */
     :root {
+${renderBrandTokenCss()}
       --bg: ${brandIdentity.colors.background};
       --bg-2: #0B162A;
       --surface: #111F34;
