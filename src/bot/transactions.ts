@@ -197,6 +197,14 @@ export function createTransactions(runtime: BotRuntime) {
 
     // 🛡️ Personal responsible-gaming deposit cap
     const personalCap = await db.checkPersonalDepositLimit(env.DB, user.id, amount);
+    if (personalCap.unavailable) {
+      await db.clearUserState(env.DB, user.id);
+      await ctx.reply(
+        "🛡️ Deposit paused: responsible-gaming limit verification is temporarily unavailable. Please try again shortly. Withdrawals and Support remain available.",
+        { reply_markup: mainMenu(user.id, lang) }
+      );
+      return;
+    }
     if (personalCap.exceeded && personalCap.limitLkr != null) {
       await db.clearUserState(env.DB, user.id);
       await ctx.reply(

@@ -1300,8 +1300,14 @@ export async function isUserRestrictedFromDeposits(
   db: D1Database,
   userId: number,
   now = new Date()
-): Promise<{ restricted: boolean; reason?: "self_excluded" | "cooling_off"; until?: string | null }> {
-  const prefs = await getSafetyPreferences(db, userId).catch(() => null);
+): Promise<{ restricted: boolean; reason?: "self_excluded" | "cooling_off" | "lookup_unavailable"; until?: string | null }> {
+  let prefs: Record<string, any> | null;
+  try {
+    prefs = await getSafetyPreferences(db, userId);
+  } catch {
+    // Fail closed: never allow deposits when safety preferences cannot be verified.
+    return { restricted: true, reason: "lookup_unavailable", until: null };
+  }
   if (!prefs) return { restricted: false };
   if (Number(prefs.self_excluded || 0) === 1) {
     return { restricted: true, reason: "self_excluded", until: null };
@@ -1319,8 +1325,14 @@ export async function checkPersonalDepositLimit(
   db: D1Database,
   userId: number,
   amountLkr: number
-): Promise<{ exceeded: boolean; limitLkr: number | null }> {
-  const prefs = await getSafetyPreferences(db, userId).catch(() => null);
+): Promise<{ exceeded: boolean; limitLkr: number | null; unavailable?: boolean }> {
+  let prefs: Record<string, any> | null;
+  try {
+    prefs = await getSafetyPreferences(db, userId);
+  } catch {
+    // Fail closed: block deposit submission when personal limit lookup fails.
+    return { exceeded: true, limitLkr: null, unavailable: true };
+  }
   const rawLimit = prefs?.deposit_limit_lkr;
   const limitLkr = rawLimit != null ? Number(rawLimit) : null;
   if (limitLkr != null && Number.isFinite(limitLkr) && limitLkr > 0 && amountLkr > limitLkr) {

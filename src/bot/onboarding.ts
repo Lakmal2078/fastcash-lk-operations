@@ -121,7 +121,7 @@ export function registerOnboarding(runtime: BotRuntime) {
         }
       } catch {}
 
-      const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id).catch(() => ({ restricted: false }));
+      const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id);
       if (restricted.restricted) {
         await db.clearUserState(env.DB, user.id).catch(() => {});
         await ctx.reply(

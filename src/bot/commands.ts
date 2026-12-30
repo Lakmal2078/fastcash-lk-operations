@@ -63,7 +63,7 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
     if (!user) return;
     await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
-    const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id).catch(() => ({ restricted: false }));
+    const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id);
     if (restricted.restricted) {
       await ctx.reply(
         "🛡️ Deposits are currently paused on your account due to your responsible-gaming setting. Withdrawals and Support remain fully available.",
@@ -84,7 +84,7 @@ export function registerCommands(runtime: BotRuntime, views: TipsViews, transact
     if (!user) return;
     await db.clearUserState(env.DB, user.id);
     const lang = await getUserLang(env.DB, user.id);
-    const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id).catch(() => ({ restricted: false }));
+    const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id);
     if (restricted.restricted) {
       await ctx.reply(
         "🛡️ Deposits are currently paused on your account due to your responsible-gaming setting.",

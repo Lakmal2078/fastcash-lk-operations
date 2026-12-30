@@ -251,7 +251,7 @@ export async function handleMiniAppApiRequest(
       getSafetyPreferences(env.DB, userId).catch(() => null),
       getUserReferralSummary(env.DB, userId).catch(() => ({ totalReferrals: 0, activeReferrals: 0, totalVolume: 0 })),
       getUserSupportTickets(env.DB, userId, 12).catch(() => []),
-      isUserRestrictedFromDeposits(env.DB, userId).catch(() => ({ restricted: false as const })),
+      isUserRestrictedFromDeposits(env.DB, userId),
     ]);
 
     const botUsername = (env.BOT_USERNAME || "").trim().replace(/^@/, "");
@@ -300,7 +300,7 @@ export async function handleMiniAppApiRequest(
 
     const [allTransactions, restriction] = await Promise.all([
       getUserTransactionsForMiniApp(env.DB, userId, safeLimit),
-      isUserRestrictedFromDeposits(env.DB, userId).catch(() => ({ restricted: false as const })),
+      isUserRestrictedFromDeposits(env.DB, userId),
     ]);
 
     const filtered = allTransactions.filter((tx) => {
@@ -503,7 +503,7 @@ export async function handleMiniAppApiRequest(
     }
 
     const updated = await getSafetyPreferences(env.DB, userId).catch(() => null);
-    const restriction = await isUserRestrictedFromDeposits(env.DB, userId).catch(() => ({ restricted: false as const }));
+    const restriction = await isUserRestrictedFromDeposits(env.DB, userId);
 
     return miniAppJson({
       ok: true,
