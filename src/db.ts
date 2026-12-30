@@ -1,4 +1,5 @@
 import type { DepositRow, WithdrawalRow, D1Database, SystemStats, ReferralItem, AdminActionRow, DailyTrendItem } from "./types";
+import { getSlPeriodWindow, getSlTodayRange, SL_OFFSET_MINUTES } from "./admin/period";
 
 /** Convert LKR major units (e.g. 1500.50) to integer cents. Avoids floating-point drift. */
 export function toCents(amountLkr: number): number {
@@ -762,10 +763,14 @@ export async function getUserTransactionsForMiniApp(
   return items.slice(0, safeLimit);
 }
 
-export async function getStats(db: D1Database): Promise<SystemStats> {
+export async function getStats(db: D1Database, now: Date = new Date()): Promise<SystemStats> {
+  const today = getSlTodayRange(now);
   const [totalUsers, todayUsers, depStats, wdStats] = await Promise.all([
     db.prepare(`SELECT COUNT(*) as c FROM users`).first<{ c: number }>(),
-    db.prepare(`SELECT COUNT(*) as c FROM users WHERE date(created_at) = date('now')`).first<{ c: number }>(),
+    db
+      .prepare(`SELECT COUNT(*) as c FROM users WHERE created_at >= ? AND created_at < ?`)
+      .bind(today.startUtcSql, today.endUtcSql)
+      .first<{ c: number }>(),
     db
       .prepare(`
         SELECT 
@@ -773,10 +778,11 @@ export async function getStats(db: D1Database): Promise<SystemStats> {
           COUNT(CASE WHEN status = 'APPROVED' THEN 1 END) as approved_count,
           COALESCE(SUM(CASE WHEN status = 'APPROVED' THEN amount ELSE 0 END), 0) as approved_volume_cents,
           COUNT(CASE WHEN status = 'REJECTED' THEN 1 END) as rejected_count,
-          COALESCE(SUM(CASE WHEN status = 'APPROVED' AND date(created_at) = date('now') THEN amount ELSE 0 END), 0) as today_volume_cents
+          COALESCE(SUM(CASE WHEN status = 'APPROVED' AND created_at >= ? AND created_at < ? THEN amount ELSE 0 END), 0) as today_volume_cents
         FROM deposits
         WHERE deleted_at IS NULL
       `)
+      .bind(today.startUtcSql, today.endUtcSql)
       .first<{
         pending_count: number;
         approved_count: number;
@@ -791,10 +797,11 @@ export async function getStats(db: D1Database): Promise<SystemStats> {
           COUNT(CASE WHEN status = 'APPROVED' THEN 1 END) as approved_count,
           COALESCE(SUM(CASE WHEN status = 'APPROVED' THEN amount ELSE 0 END), 0) as approved_volume_cents,
           COUNT(CASE WHEN status = 'REJECTED' THEN 1 END) as rejected_count,
-          COALESCE(SUM(CASE WHEN status = 'APPROVED' AND date(created_at) = date('now') THEN amount ELSE 0 END), 0) as today_volume_cents
+          COALESCE(SUM(CASE WHEN status = 'APPROVED' AND created_at >= ? AND created_at < ? THEN amount ELSE 0 END), 0) as today_volume_cents
         FROM withdrawals
         WHERE deleted_at IS NULL
       `)
+      .bind(today.startUtcSql, today.endUtcSql)
       .first<{
         pending_count: number;
         approved_count: number;
@@ -1022,43 +1029,45 @@ export async function getRecentAdminActions(db: D1Database, limit: number = 20):
 
 export async function getDailyFinancialTrends(
   db: D1Database,
-  days: number = 7
+  days: number = 7,
+  now: Date = new Date()
 ): Promise<DailyTrendItem[]> {
-  const safeDays = Math.max(1, Math.min(days, 90));
+  const window = getSlPeriodWindow(days, now);
+  const offsetExpr = `+${SL_OFFSET_MINUTES} minutes`;
 
   const depQuery = `
     SELECT 
-      date(created_at) as day,
+      date(created_at, ?) as day,
       COUNT(*) as total_count,
       COUNT(CASE WHEN status = 'APPROVED' THEN 1 END) as approved_count,
       COALESCE(SUM(amount), 0) as total_volume_cents,
       COALESCE(SUM(CASE WHEN status = 'APPROVED' THEN amount ELSE 0 END), 0) as approved_volume_cents
     FROM deposits
-    WHERE deleted_at IS NULL AND date(created_at) >= date('now', '-' || ? || ' days')
-    GROUP BY date(created_at)
+    WHERE deleted_at IS NULL AND created_at >= ? AND created_at < ?
+    GROUP BY date(created_at, ?)
   `;
 
   const wdQuery = `
     SELECT 
-      date(created_at) as day,
+      date(created_at, ?) as day,
       COUNT(*) as total_count,
       COUNT(CASE WHEN status = 'APPROVED' THEN 1 END) as approved_count,
       COALESCE(SUM(amount), 0) as total_volume_cents,
       COALESCE(SUM(CASE WHEN status = 'APPROVED' THEN amount ELSE 0 END), 0) as approved_volume_cents
     FROM withdrawals
-    WHERE deleted_at IS NULL AND date(created_at) >= date('now', '-' || ? || ' days')
-    GROUP BY date(created_at)
+    WHERE deleted_at IS NULL AND created_at >= ? AND created_at < ?
+    GROUP BY date(created_at, ?)
   `;
 
   const [depRes, wdRes] = await Promise.all([
-    db.prepare(depQuery).bind(safeDays).all<{
+    db.prepare(depQuery).bind(offsetExpr, window.startUtcSql, window.endUtcSql, offsetExpr).all<{
       day: string;
       total_count: number;
       approved_count: number;
       total_volume_cents: number;
       approved_volume_cents: number;
     }>(),
-    db.prepare(wdQuery).bind(safeDays).all<{
+    db.prepare(wdQuery).bind(offsetExpr, window.startUtcSql, window.endUtcSql, offsetExpr).all<{
       day: string;
       total_count: number;
       approved_count: number;
@@ -1088,14 +1097,9 @@ export async function getDailyFinancialTrends(
   }
 
   const trends: DailyTrendItem[] = [];
-  const now = new Date();
 
-  for (let i = safeDays - 1; i >= 0; i--) {
-    const d = new Date(now);
-    d.setUTCDate(d.getUTCDate() - i);
-    const dateStr = d.toISOString().slice(0, 10);
-    const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    const label = `${monthNames[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  for (const bucket of window.buckets) {
+    const { dateStr, label } = bucket;
 
     const dep = depMap.get(dateStr);
     const wd = wdMap.get(dateStr);
