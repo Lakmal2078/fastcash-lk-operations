@@ -652,6 +652,13 @@ export function registerMessages(runtime: BotRuntime, transactions: Transactions
       }
 
       const personalCap = await db.checkPersonalDepositLimit(env.DB, user.id, validation.amount);
+      if (personalCap.unavailable) {
+        await ctx.reply(
+          "🛡️ Safety check is temporarily unavailable, so new deposits are paused right now. Please try again shortly. Withdrawals and Support remain available.",
+          { reply_markup: cancelKeyboard(lang) }
+        );
+        return;
+      }
       if (personalCap.exceeded && personalCap.limitLkr != null) {
         const capMsg =
           lang === "en"

@@ -87,7 +87,7 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
     }
 
     if (data === "photo_confirm:receipt") {
-      const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id).catch(() => ({ restricted: false }));
+      const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id);
       if (restricted.restricted) {
         await db.clearUserState(env.DB, user.id);
         await ctx.reply(
@@ -200,7 +200,7 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
         }
         try {
           if (isDeposit) {
-            const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id).catch(() => ({ restricted: false }));
+            const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id);
             if (restricted.restricted) {
               await db.clearUserState(env.DB, user.id);
               await ctx.reply("🛡️ Deposits are paused due to your responsible-gaming setting.", {
@@ -229,7 +229,7 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
 
     // Deposit start -> Choose Payment Method (enforce self-exclusion / cooling-off)
     if (data === "deposit") {
-      const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id).catch(() => ({ restricted: false }));
+      const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id);
       if (restricted.restricted) {
         await ctx.reply(
           "🛡️ Deposits are currently paused on your account due to your responsible-gaming setting. Withdrawals and Support remain fully available.",
@@ -247,7 +247,7 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
 
     // Selected Deposit Payment Method
     if (data.startsWith("pay_dep:")) {
-      const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id).catch(() => ({ restricted: false }));
+      const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id);
       if (restricted.restricted) {
         await ctx.reply(
           "🛡️ Deposits are currently paused on your account due to your responsible-gaming setting.",
@@ -281,7 +281,7 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
 
     // Confirm Deposit start -> Show prompt and bank selection
     if (data === "confirm_deposit") {
-      const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id).catch(() => ({ restricted: false }));
+      const restricted = await db.isUserRestrictedFromDeposits(env.DB, user.id);
       if (restricted.restricted) {
         await ctx.reply(
           "🛡️ Deposits are currently paused on your account due to your responsible-gaming setting.",
@@ -371,6 +371,13 @@ export function createCashierCallbacks(runtime: BotRuntime, transactions: Transa
         }
 
         const personalCap = await db.checkPersonalDepositLimit(env.DB, user.id, validation.amount);
+        if (personalCap.unavailable) {
+          await ctx.reply(
+            "🛡️ Safety check is temporarily unavailable, so new deposits are paused right now. Please try again shortly. Withdrawals and Support remain available.",
+            { reply_markup: cancelKeyboard(lang) }
+          );
+          return;
+        }
         if (personalCap.exceeded && personalCap.limitLkr != null) {
           const capMsg =
             lang === "en"
